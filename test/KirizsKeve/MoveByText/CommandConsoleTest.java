@@ -327,6 +327,16 @@ public class CommandConsoleTest {
             same(0, s.shown.size(), "not in the panel: " + s.shown);
         });
 
+        test("screen: a backend that isn't configured gets no \"Sent to ...\", only its reason", s -> {
+            FakeBackend backend = new FakeBackend();
+            backend.configured = false;
+            CommandConsole console = s.game(backend);
+            console.submit("some pirates");
+            for (String line : s.campaign) check(!line.startsWith("Sent to"), "no \"Sent to\": " + s.campaign);
+            console.pollReply();
+            has(String.join("\n", s.failed), "not configured", "the reason is shown");
+        });
+
         test("screen: a failure goes to the campaign screen in the warning color, the rest in the plain one", s -> {
             FakeBackend backend = new FakeBackend();
             CommandConsole console = s.game(backend);

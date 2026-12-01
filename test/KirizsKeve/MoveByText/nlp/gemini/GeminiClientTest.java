@@ -626,6 +626,17 @@ public class GeminiClientTest {
             same(Collections.singletonList("user: b"), turns(g.request(1)), "contents of the ask made after clearHistory");
         });
 
+        test("history: ChatHistory with an odd limit still drops whole pairs; turns() can't be changed", g -> {
+            KirizsKeve.MoveByText.nlp.ChatHistory h = new KirizsKeve.MoveByText.nlp.ChatHistory(3);
+            for (String t : new String[]{"u1", "m1", "u2", "m2"}) h.add(t.startsWith("u") ? "user" : "model", t);
+            same("[user:u2, model:m2]", historyOf(h), "after four messages");
+            h.add("user", "u3");
+            same("[user:u2, model:m2, user:u3]", historyOf(h), "after five");
+            fails(() -> h.turns().clear(), "changing turns()");
+            h.clear();
+            same("[]", historyOf(h), "cleared");
+        });
+
         test("history: clearHistory on a fresh client is harmless", g -> {
             GeminiClient llm = client(g);
             llm.clearHistory();
@@ -908,6 +919,13 @@ public class GeminiClientTest {
         }
         turns.add("user: q" + next);
         return turns;
+    }
+
+    /** A ChatHistory's turns as "[role:text, ...]". */
+    private static String historyOf(KirizsKeve.MoveByText.nlp.ChatHistory h) {
+        List<String> out = new ArrayList<>();
+        for (KirizsKeve.MoveByText.nlp.ChatHistory.Turn t : h.turns()) out.add(t.role() + ":" + t.text());
+        return out.toString();
     }
 
     /** The request's contents as "role: text" lines. */

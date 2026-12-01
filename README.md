@@ -116,10 +116,10 @@ IntelliJ, with the mod folder as the working directory:
 | Suite | What it checks |
 |---|---|
 | `CommandParserTest`, `CommandBuilderTest` | Reading command tags, describing them in words, and turning NLU answers into them; the size and number words |
-| `CommandConsoleTest`, `ComposerTest`, `PanelTest` | One message at a time, Cancel, swapping the backend, at most 10 commands a reply, fleets that wait for Spawn or Discard; Send and Ctrl+Up/Down through earlier messages; the panel: toggle, hotkey and its "*", the keys and the mouse in the box, the clipboard, the count, Send/Cancel while busy, the waiting line, Tab, Esc, Clear, Spawn/Discard, Forget chat, its size, moving and resizing it, when it is shown |
+| `CommandConsoleTest`, `ComposerTest`, `PanelTest` | One message at a time, Cancel, swapping the backend, at most 10 commands a reply, fleets that wait for Spawn or Discard; Send and Ctrl+Up/Down through earlier messages; the panel: toggle, hotkey and its "*", the keys and the mouse in the box, the clipboard, the count, Send/Cancel while busy, the waiting line, Tab, Esc, Clear, Spawn/Discard, Forget chat, its size, moving and resizing it, where it is put on the screen and when it is shown |
 | `TextEditorTest`, `NameCompleterTest`, `PanelPlacementTest` | How the box wraps the text and what every editing key does to the text, the cursor and the selection; which name Tab completes to; reading `panelPosition` and `panelSize` and keeping the panel on the screen |
-| `SettingsTest`, `GameLoadTest` | Where the prompt comes from, mod factions in it, the settings read again on every game load, `panelKey` |
-| `PlaceFinderTest`, `SectorNamesTest` | Which place a name means; which factions and places of the sector reach the NLP side |
+| `SettingsTest`, `GameLoadTest` | Where the prompt comes from, mod factions in it, the settings read again on every game load, also when the sector's names can't be read, `panelKey`, what the panel reaches through `MoveByTextImpl` |
+| `PlaceFinderTest`, `SectorNamesTest` | Which place a name means; which factions and places of the sector reach the NLP side and Tab completion |
 | `CommandFailureTest`, `FleetSpawnerTest` | Every way a command fails; what SPAWN, TRADE and HELP ask the game for, where the fleet goes, its orders and flags, which market sends help |
 | `ConsistencyTest` | The prompt (faction ids, examples, size scale) and the training data in `generate_nlu.py` (factions, places, intents, entity types, every size/multiplier/offset/count word, `number_words`) against the Java code; `distance()` against `test/data/distance_cases.txt` |
 | `ProjectFilesTest` | The game's class rules, `mod_info.json` against the jar, `llmdata.json.example`, the `LlmPromptTest` cases and `canonical()`; `check_overlap.py`, `test_handwritten.py` and `compare_runs.py` against the Java side |
@@ -128,7 +128,8 @@ IntelliJ, with the mod folder as the working directory:
 
 Some of these run Python, with the same interpreter as `build.py` (from IntelliJ: `python` on the PATH). `build.py`
 also runs the Python tests in `test/python/` (`python -m unittest discover -s test/python`): the training data
-generator, `nlu_data.py`, the evaluation scripts' helpers, a syntax check of every `.py` file, and
+generator, `nlu_data.py`, the evaluation scripts' helpers, the spaCy server's helpers that need no spaCy (`rules.py`,
+`server.py`), a syntax check of every `.py` file, and
 `nlp/spacy/test_distance.py`, which checks the Python copy of `distance()` against the same table as Java.
 `LlmPromptTest` sends real requests to the configured provider.
 

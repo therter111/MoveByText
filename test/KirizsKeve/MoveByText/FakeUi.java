@@ -2,6 +2,7 @@ package KirizsKeve.MoveByText;
 
 import KirizsKeve.MoveByText.game.FakeGame;
 import KirizsKeve.MoveByText.game.TerminalLog;
+import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.CustomUIPanelPlugin;
 import com.fs.starfarer.api.input.InputEventAPI;
@@ -132,11 +133,15 @@ final class FakeUi {
     /** Every tooltip made, in order: the newest conversation is the last one with a scroller. */
     final List<Tooltip> tooltips = new ArrayList<>();
 
+    /** What Global.getSettings().getCurrentState() says: the campaign, unless a test says otherwise. */
+    GameState state = GameState.CAMPAIGN;
+
     FakeUi() {
         world.install();
         FakeGame.Answer createCustom = args -> newPanel((CustomUIPanelPlugin) args[2]).api;
         Global.setSettings(FakeGame.settings(Collections.<String, String>emptyMap(), true, "createCustom", createCustom,
-                "getScreenWidth", SCREEN_WIDTH, "getScreenHeight", SCREEN_HEIGHT));
+                "getScreenWidth", SCREEN_WIDTH, "getScreenHeight", SCREEN_HEIGHT,
+                "getCurrentState", (FakeGame.Answer) args -> state));
     }
 
     void stop() {

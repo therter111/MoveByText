@@ -172,6 +172,57 @@ public class RasaClientTest {
             same("spawn_fleet 0.97: faction=pirate size=small#2", NluServerClient.describe(p), "summary");
         });
 
+        test("config: minConfidence outside 0-1 falls back to 0.5", g -> {
+            for (double conf : new double[]{5, -1}) {
+                JSONObject cfg = new JSONObject().put("rasa", new JSONObject().put("url", g.endpoint()).put("minConfidence", conf));
+                g.reply(200, parse("spawn_fleet", 0.6, ent("faction", "pirate")));
+                same("<SPAWN:pirates:100>", new RasaClient(cfg).askNow("pirates"), "reply at 0.6 with minConfidence " + conf);
+            }
+        });
+
+        test("normalizeUrl: http:// added, slashes and the first matching suffix removed, null stays null", g -> {
+            same(null, HttpEndpoint.normalizeUrl(null), "null");
+            same("http://h:1", HttpEndpoint.normalizeUrl("h:1"), "no scheme");
+            same("https://h", HttpEndpoint.normalizeUrl("https://h//"), "https kept, slashes gone");
+            same("http://h", HttpEndpoint.normalizeUrl("h/model/parse", "/model/parse", "/model"), "the first suffix that fits");
+            same("http://h/model", HttpEndpoint.normalizeUrl("h/model/model", "/model"), "only one suffix goes");
+            same("http://h/api", HttpEndpoint.normalizeUrl("h/api/", "/model"), "a path that is no suffix stays");
+        });
+
+        test("http: a long error body is cut to 600 characters, saying how many more", g -> {
+            RasaClient llm = client(g, g.endpoint(), null);
+            g.reply(500, "x".repeat(1000));
+            same("Rasa returned HTTP 500: " + "x".repeat(600) + "... (400 more characters)",
+                    fails(() -> llm.askNow("hi"), "1000 characters").getMessage(), "cut");
+            g.reply(500, "y".repeat(600));
+            same("Rasa returned HTTP 500: " + "y".repeat(600), fails(() -> llm.askNow("hi"), "600 characters").getMessage(),
+                    "600 characters come through whole");
+        });
+
+        test("http: a 2xx answer other than 200 is an error too", g -> {
+            g.reply(201, "{}");
+            same("Rasa returned HTTP 201: {}", fails(() -> client(g, g.endpoint(), null).askNow("hi"), "201").getMessage(),
+                    "message");
+        });
+
+        test("ask: after close() the answer is an error saying the settings were reloaded; nothing is sent", g -> {
+            RasaClient llm = client(g, g.endpoint(), null);
+            llm.close();
+            Calls calls = new Calls();
+            llm.ask("hi", calls);
+            Calls.Call call = calls.next();
+            check(!call.ok, "expected onError, got " + call.text);
+            has(call.text, "was closed (the settings were reloaded)", "message");
+            same(0, g.received.size(), "requests that reached the server");
+        });
+
+        test("loadedModel: a Windows path, or no model_file at all", g -> {
+            g.reply(200, "{\"model_file\":\"models\\\\nlu-x.tar.gz\"}");
+            same("rasa/nlu-x.tar.gz", client(g, g.endpoint(), null).loadedModel(), "backslash");
+            g.reply(200, "{}");
+            same("rasa/?", client(g, g.endpoint(), null).loadedModel(), "no model_file");
+        });
+
         // spaCy: the same client with its own settings block, address and names
 
         test("spacy: provider \"spacy\" -> SpacyClient, and the example file's spacy block works", g -> {
@@ -294,6 +345,46 @@ public class RasaClientTest {
             JSONObject cfg = new JSONObject().put("spacy", new JSONObject().put("url", g.endpoint()).put("rules", "none"));
             g.reply(200, said("a gigantic tri-tachyon fleet", "spawn_fleet", 0.99, ent("size", "gigantic")));
             same("<NONE>", new SpacyClient(cfg).askNow("a gigantic tri-tachyon fleet"), "no faction lookup");
+        });
+
+        test("spacy rules: a comma-separated text; blank, unknown-only and other values give the default", g -> {
+            java.util.Set<String> defaults = new java.util.LinkedHashSet<>(SpacyClient.DEFAULT_RULES);
+            same(new java.util.LinkedHashSet<>(java.util.Arrays.asList("cancel", "size")), SpacyClient.readRules("cancel, size"),
+                    "comma-separated");
+            same(defaults, SpacyClient.readRules(5), "a number");
+            same(defaults, SpacyClient.readRules(""), "empty text");
+            same(defaults, SpacyClient.readRules("  "), "blank text");
+            same(defaults, SpacyClient.readRules(new JSONArray().put("nonsense")), "only unknown names");
+            same(defaults, SpacyClient.readRules(new JSONArray()), "an empty list");
+            same(java.util.Collections.emptySet(), SpacyClient.readRules(" None "), "\"none\" is the only way to none");
+        });
+
+        test("spacy rule cancel: no cancel words and no ranking to fall back on -> not a request", g -> {
+            g.reply(200, said("Spawn a pirate fleet.", "spawn_fleet", 0.99, ent("faction", "pirate")));
+            g.reply(200, parse("cancel", 0.9)); // text "t", no intent_ranking
+            same("<SPAWN:pirates:100>", spacyClient(g.endpoint()).askNow("Spawn a pirate fleet. I beat one yesterday."),
+                    "reply");
+        });
+
+        test("spacy rule split: \", then spawn\" and \"and then send\" split too; \"pirates and hegemony\" doesn't", g -> {
+            spacyClient(g.endpoint()).askNow("spawn a pirate fleet, then spawn a hegemony fleet");
+            same("spawn a pirate fleet", new JSONObject(g.request(0).body).getString("text"), "first piece");
+            same("spawn a hegemony fleet", new JSONObject(g.request(1).body).getString("text"), "second piece");
+            spacyClient(g.endpoint()).askNow("spawn pirates and then send a convoy to Askonia");
+            same("spawn pirates", new JSONObject(g.request(2).body).getString("text"), "before \"and then\"");
+            same("send a convoy to Askonia", new JSONObject(g.request(3).body).getString("text"), "after \"and then\"");
+            spacyClient(g.endpoint()).askNow("spawn pirates and hegemony");
+            same("spawn pirates and hegemony", new JSONObject(g.request(4).body).getString("text"), "no verb after \"and\"");
+            same(5, g.received.size(), "requests");
+        });
+
+        test("spacy rule faction: the lookup runs in sentences of up to 8 words, not 9", g -> {
+            String eight = "please spawn a gigantic tri-tachyon fleet for me";
+            g.reply(200, said(eight, "spawn_fleet", 0.99, ent("size", "gigantic")));
+            same("<SPAWN:tritachyon:300>", spacyClient(g.endpoint()).askNow(eight), "8 words");
+            String nine = eight + " now";
+            g.reply(200, said(nine, "spawn_fleet", 0.99, ent("size", "gigantic")));
+            same("<NONE>", spacyClient(g.endpoint()).askNow(nine), "9 words");
         });
 
         test("spacy: the answer arrives on its own daemon worker thread", g -> {

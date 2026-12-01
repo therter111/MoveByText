@@ -28,7 +28,7 @@ public final class HelpCommand extends FleetCommand {
 
     static HelpCommand from(Matcher tag) {
         String factionId = tag.group(1).trim();
-        return new HelpCommand(factionId.equals(NEARBY) ? null : factionId, parsePoints(tag.group(2)), tag.group(3).trim());
+        return new HelpCommand(factionId.equalsIgnoreCase(NEARBY) ? null : factionId, parsePoints(tag.group(2)), tag.group(3).trim());
     }
 
     public String target() {

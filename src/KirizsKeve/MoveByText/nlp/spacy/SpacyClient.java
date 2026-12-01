@@ -61,7 +61,10 @@ public class SpacyClient extends NluServerClient {
         SpacyRule.LOG.info("spaCy rules: " + (names.isEmpty() ? "none" : String.join(", ", names)));
     }
 
-    /** A JSON list of names, "all", "none" or "a,b"; anything missing or unreadable gives DEFAULT_RULES. */
+    /**
+     * A JSON list of names, "all", "none" or "a,b". Anything missing or unreadable, including a blank text or a list
+     * without one known name, gives DEFAULT_RULES: only "none" turns every rule off.
+     */
     public static Set<String> readRules(Object value) {
         List<String> names = new ArrayList<>();
         if (value instanceof JSONArray) {
@@ -82,7 +85,7 @@ public class SpacyClient extends NluServerClient {
             if (ALL_RULES.contains(name)) out.add(name);
             else SpacyRule.LOG.warn("Unknown spaCy rule \"" + name + "\" in spacy.rules, ignored. Known: " + ALL_RULES);
         }
-        return out;
+        return out.isEmpty() ? new LinkedHashSet<>(DEFAULT_RULES) : out;
     }
 
     @Override

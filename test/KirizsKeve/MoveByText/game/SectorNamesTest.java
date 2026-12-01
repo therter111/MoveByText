@@ -69,6 +69,22 @@ public class SectorNamesTest {
             check(!PlaceNames.isKnown("smuggler hideout"), "a hidden market is not");
         });
 
+        test("completionNames: the intel tab's factions, vanilla too, then systems, markets and stations; hidden left out", w -> {
+            w.faction("player", "Player", "Player Faction", "Player", true);
+            w.faction("neutral", "Neutral", "Neutral", "Neutral", false);
+            w.faction("hegemony", "Hegemony", "Hegemony", "Hegemony", true);
+            w.faction("sindrian_diktat", "Diktat", "Sindrian Diktat", "Sindrian", true);
+            w.faction("mod_x", null, "  ", "Mod X", true);
+            StarSystemAPI corvus = w.system("Corvus", "Jangala", "Fort Rock");
+            w.market("Jangala", "Jangala", corvus, "hegemony", false);
+            w.market("Port Mods", "Fort Rock", corvus, "independent", false);
+            w.market("Smuggler Hideout", "Smuggler Hideout", corvus, "pirates", true);
+            w.market("Nowhere Market", null, corvus, "independent", false);
+            w.install();
+            same(Arrays.asList("Hegemony", "Sindrian Diktat", "Diktat", "Sindrian", "Mod X", "Corvus", "Jangala", "Port Mods",
+                    "Fort Rock", "Nowhere Market"), SectorNames.completionNames(), "names, each once, in this order");
+        });
+
         test("an empty sector: no factions, nothing breaks", w -> {
             w.install();
             check(SectorNames.read().factions().isEmpty(), "no factions");

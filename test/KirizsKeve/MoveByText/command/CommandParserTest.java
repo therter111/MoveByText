@@ -60,6 +60,19 @@ public class CommandParserTest {
             same("hegemony", parse("<HELP: hegemony :150:Jangala>").get(0).factionId(), "named faction, trimmed");
         });
 
+        test("help: nearby in any case and with spaces around it means no faction", () -> {
+            for (String nearby : new String[]{" nearby ", "Nearby", "NEARBY"}) {
+                FleetCommand c = parse("<HELP:" + nearby + ":100:Jangala>").get(0);
+                same(null, c.factionId(), "faction for " + show(nearby));
+                same("<HELP:nearby:100:Jangala>", c.toTag(), "tag for " + show(nearby));
+            }
+        });
+
+        test("points: leading zeros; toString is the tag", () -> {
+            same(7, parse("<SPAWN:pirates:007>").get(0).points(), "007");
+            same("<SPAWN:pirates:40>", new SpawnCommand("pirates", 40).toString(), "toString");
+        });
+
         test("points: kept between 1 and 300", () -> {
             same(FleetCommand.MIN_POINTS, parse("<SPAWN:pirates:0>").get(0).points(), "0 -> 1");
             same(FleetCommand.MAX_POINTS, parse("<SPAWN:pirates:99999>").get(0).points(), "99999 -> 300");
@@ -86,6 +99,13 @@ public class CommandParserTest {
         test("no commands: <NONE>, plain text, broken tags", () -> {
             for (String text : new String[]{"<NONE>", "", "Sure, here you go!", "<SPAWN:pirates>", "<SPAWN:pirates:-5>",
                     "<TRADE:independent:50>", "<HELP:nearby:abc:Jangala>", "<spawn:pirates:40>"}) {
+                same(0, parse(text).size(), "commands in " + show(text));
+            }
+        });
+
+        test("no commands: a tag with a field too many", () -> {
+            for (String text : new String[]{"<HELP:nearby:100:Jangala:Askonia>", "<TRADE:independent:1:a:b:c>",
+                    "<SPAWN:pirates:40:Jangala>"}) {
                 same(0, parse(text).size(), "commands in " + show(text));
             }
         });

@@ -156,6 +156,19 @@ public class SettingsTest {
             }
             check(GameNames.current() == GameNames.NONE, "back to NONE");
         });
+
+        test("Settings: a block that isn't an object is empty; text is trimmed, blank text is null", () -> {
+            Settings s = new Settings(new JSONObject().put("rasa", "not an object").put("name", "  x  ").put("blank", "  ")
+                    .put("list", new org.json.JSONArray().put(1)).put("timeoutSeconds", 0));
+            same(null, s.block("rasa").text("url"), "a block that is a string");
+            same(null, s.block("missing").text("url"), "a missing block");
+            same("x", s.text("name"), "trimmed");
+            same(null, s.text("blank"), "blank");
+            same(null, s.text("missing"), "missing");
+            check(s.value("list") instanceof org.json.JSONArray, "value() gives the raw value, got " + s.value("list"));
+            same(30000, s.timeoutMs("timeoutSeconds", 30), "timeout 0: the default");
+            same(7, new Settings(null).integer("anything", 7), "new Settings(null) reads as empty");
+        });
     }
 
     public static void main(String[] args) {

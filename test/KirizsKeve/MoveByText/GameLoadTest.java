@@ -186,6 +186,53 @@ public class GameLoadTest {
             new MoveByTextImpl().onGameLoad(false);
             same(null, MoveByTextImpl.host().startSize(), "an unreadable panelSize");
             same(null, MoveByTextImpl.host().startPosition(), "no panelPosition any more");
+
+            f.settings(gemini("m", ",\n  \"panelPosition\": \"top left\""));
+            new MoveByTextImpl().onGameLoad(false);
+            same(null, MoveByTextImpl.host().startPosition(), "an unreadable panelPosition");
+        });
+
+        // ------------------------------------------------------------------------------------------
+        // What the panel reaches through MoveByTextImpl
+        // ------------------------------------------------------------------------------------------
+
+        test("host: after a load the panel's host answers from the console, the settings and the sector", f -> {
+            f.settings(gemini("model-h", ",\n  \"panelKey\": \"F10\""));
+            f.prompt("Prompt.");
+            f.world.faction("sindrian_diktat", "Diktat", "Sindrian Diktat", "Sindrian", true);
+            f.world.market("Sindria", f.world.system("Askonia", "Sindria"), "sindrian_diktat");
+            f.install(true);
+            new MoveByTextImpl().onGameLoad(false);
+            EditorHost host = MoveByTextImpl.host();
+            same("model-h", host.modelName(), "modelName");
+            same(Keyboard.KEY_F10, host.panelKey(), "panelKey");
+            check(!host.isBusy(), "not busy");
+            same(0, host.waitingSeconds(), "waitingSeconds");
+            same(Collections.emptyList(), host.pendingFleets(), "no fleets wait");
+            same(Arrays.asList("Sindrian Diktat", "Diktat", "Sindrian", "Askonia", "Sindria"), host.completionNames(),
+                    "the names Tab completes");
+            check(host.state() == MoveByTextImpl.host().state(), "one panel state for the whole run");
+            check(!host.submit("   "), "a blank message is not sent");
+            host.cancel(); // with nothing awaited and nothing waiting for an OK, these do nothing
+            host.confirm();
+            host.discard();
+            host.clearHistory();
+            check(!host.isBusy(), "still not busy");
+        });
+
+        test("game load: a sector whose factions can't be read still loads, with the vanilla names and no Tab names", f -> {
+            f.settings(gemini("m", ""));
+            f.prompt("Prompt.");
+            f.world.faction("shadow_industry", "Shadowyards", "Shadowyards Reconstruction Authority", "Shadowyards", true);
+            f.world.factionsFail = new IllegalStateException("a broken mod faction");
+            f.install(true);
+            GameNames.install(new GameNames(Collections.singletonMap("old_mod", Arrays.asList("Old Mod")),
+                    Collections.<String>emptySet())); // the save loaded before had a mod faction
+            new MoveByTextImpl().onGameLoad(false);
+            check(GameNames.current() == GameNames.NONE, "the vanilla names only");
+            same(Collections.emptyList(), MoveByTextImpl.host().completionNames(), "no names to complete");
+            same("m", MoveByTextImpl.modelName(), "the backend still comes from the settings");
+            same(1, f.world.transientScripts.size(), "the panel's script is still added");
         });
 
         test("panelPosition and panelSize: the example settings' are readable, and its size is the default one", f -> {

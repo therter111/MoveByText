@@ -275,6 +275,8 @@ public final class FakeGame {
         public final Vector2f playerAt = new Vector2f();
         /** The campaign screen's message list; null: there is none, as outside the campaign. */
         public CampaignUIAPI campaignUi;
+        /** When set, getAllFactions() throws it, as a broken mod faction might make the game do. */
+        public RuntimeException factionsFail;
         private LocationAPI hyperspace;
 
         /**
@@ -443,7 +445,10 @@ public final class FakeGame {
                     "getStarSystems", (Answer) args -> new ArrayList<>(systems),
                     "getEconomy", economy,
                     "getFaction", (Answer) args -> factions.get((String) args[0]),
-                    "getAllFactions", (Answer) args -> new ArrayList<>(factions.values()),
+                    "getAllFactions", (Answer) args -> {
+                        if (factionsFail != null) throw factionsFail;
+                        return new ArrayList<>(factions.values());
+                    },
                     "getPlayerFaction", player,
                     "getPlayerFleet", (Answer) args -> playerLocation == null ? null : fake(CampaignFleetAPI.class,
                             "player fleet", "getContainingLocation", playerLocation, "getLocation", playerAt),

@@ -42,6 +42,8 @@ public class FleetSpawnerTest {
         final List<String> failed = new ArrayList<>();
         /** How many ships the maker's fleets have; 0 makes empty fleets, -1 makes none (null). */
         int members = 5;
+        /** When set, the maker throws this instead of making a fleet, as FleetFactoryV3 can. */
+        RuntimeException explode = null;
         final FleetSpawner spawner = new FleetSpawner(this::make);
         final StarSystemAPI corvus, askonia, aztlan, galatia, thule, magec;
         final MarketAPI jangala, asharu, sindria, volturn, chicomoztoc, ancyra, derinkuyu, kantasDen;
@@ -90,6 +92,7 @@ public class FleetSpawnerTest {
 
         private CampaignFleetAPI make(FleetRequest params) {
             asked.add(params);
+            if (explode != null) throw explode;
             if (members < 0) return null;
             int points = Math.round(params.combatPts + params.freighterPts + params.tankerPts);
             return world.newFleet(params.factionId, members, points).api;
@@ -248,6 +251,17 @@ public class FleetSpawnerTest {
             has(g.shownText(), "in Hyperspace, from Hyperspace (no market) to Jangala", "shown");
         });
 
+        test("trade: from a named system without a market it starts at the system's center", g -> {
+            g.run(new TradeCommand("independent", 100, "Jangala", "Thule"));
+            FleetRequest p = g.params();
+            same(null, p.source, "no market to start from");
+            near(500, p.locInHyper.x, "locInHyper is Thule's place in hyperspace");
+            FakeGame.FakeFleet f = g.fleetIn(g.thule);
+            near(0, f.at.x, "appears at Thule's center");
+            near(0, f.at.y, "appears at Thule's center");
+            has(g.shownText(), "in Thule Star System, from Thule Star System (no market) to Jangala", "shown");
+        });
+
         test("trade: to a system without a market it delivers to the system's center", g -> {
             g.run(new TradeCommand("independent", 100, "Thule", "Jangala"));
             List<FakeGame.Assignment> a = g.fleetIn(g.corvus).assignments;
@@ -309,6 +323,17 @@ public class FleetSpawnerTest {
             near(80, g.params().combatPts, "combat points");
         });
 
+        test("help: the place itself never sends help, even as the named faction's nearest market", g -> {
+            g.run(new HelpCommand("hegemony", 100, "Jangala"));
+            check(g.params().source == g.chicomoztoc, "Chicomoztoc, not Jangala itself; got " + g.params().source);
+        });
+
+        test("help: a named faction is sent even when hostile to the place's owner; only nearby help checks", g -> {
+            g.run(new HelpCommand("pirates", 100, "Jangala"));
+            check(g.params().source == g.kantasDen, "Kanta's Den (pirates); got " + g.params().source);
+            same("pirates", g.params().factionId, "faction");
+        });
+
         test("help for a system: patrols it, for its biggest market's owner", g -> {
             // Galatia: Ancyra (persean, size 6) and Derinkuyu (independent, size 3). Help is for the persean league,
             // so the nearest other faction is Derinkuyu's; for the independents it would have been Ancyra.
@@ -368,6 +393,18 @@ public class FleetSpawnerTest {
             has(g.failed.get(0), "SPAWN FAILED", "spawn");
             has(g.failed.get(1), "TRADE FAILED: fleet for faction 'independent' came out empty", "trade");
             has(g.failed.get(2), "HELP FAILED: fleet for faction 'sindrian_diktat' came out empty", "help");
+        });
+
+        test("a fleet maker that throws is reported as crashed, for each kind, and nothing lands", g -> {
+            g.explode = new IllegalStateException("no ships");
+            g.run(new SpawnCommand("pirates", 40));
+            g.run(new TradeCommand("independent", 100, "Sindria", "Jangala"));
+            g.run(new HelpCommand(null, 100, "Jangala"));
+            same(java.util.Arrays.asList("SPAWN crashed: java.lang.IllegalStateException: no ships",
+                    "TRADE crashed: java.lang.IllegalStateException: no ships",
+                    "HELP crashed: java.lang.IllegalStateException: no ships"), g.failed, "failures");
+            check(g.shown.isEmpty(), "no success shown: " + g.shown);
+            check(g.world.fleetsIn(g.corvus).isEmpty() && g.world.fleetsIn(g.askonia).isEmpty(), "no fleet landed");
         });
 
         test("a fleet that didn't land in the location is reported", g -> {

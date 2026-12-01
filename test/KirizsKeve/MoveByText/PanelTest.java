@@ -2,6 +2,7 @@ package KirizsKeve.MoveByText;
 
 import KirizsKeve.MoveByText.game.FakeGame;
 import KirizsKeve.MoveByText.game.TerminalLog;
+import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.campaign.CampaignUIAPI;
 import com.fs.starfarer.api.campaign.CoreUITabId;
 import com.fs.starfarer.api.campaign.CustomUIPanelPlugin;
@@ -53,7 +54,9 @@ public class PanelTest {
         @Override public void confirm() { confirms++; pending.clear(); }
         @Override public void discard() { discards++; pending.clear(); }
         @Override public List<String> completionNames() { return java.util.Arrays.asList("Jangala", "Port Tse", "Hegemony"); }
-        @Override public float[] startPosition() { return null; }
+        /** "panelPosition" as the test sets it; null for the default place. */
+        float[] startPosition = null;
+        @Override public float[] startPosition() { return startPosition; }
         /** "panelSize" as the test sets it; null for the default. */
         float[] startSize = null;
         @Override public float[] startSize() { return startSize; }
@@ -957,6 +960,54 @@ public class PanelTest {
                 check(!CampaignMultiLineScreenPlugin.shouldShow(campaignUi(false, false, false, tab)), "the " + tab + " tab");
             }
         });
+
+        test("inject: the panel goes where it was dragged, else to panelPosition, else to the default place", u -> {
+            u.host.state.position = new float[]{300, 200};
+            u.host.startPosition = new float[]{50, 400};
+            same("300.0, 200.0", injectedAt(u), "where the player dragged it");
+            u.host.state.position = null;
+            same("50.0, 400.0", injectedAt(u), "panelPosition");
+            u.host.startPosition = null;
+            float[] d = PanelPlacement.defaultTopLeft();
+            same(xy(d), injectedAt(u), "the default place");
+        });
+
+        test("inject: a place off the screen is pulled back so all of the open panel fits on it", u -> {
+            u.host.startPosition = new float[]{5000, -40};
+            CampaignMultiLineScreenPlugin script = new CampaignMultiLineScreenPlugin();
+            FakeUi.CampaignScreen screen = u.ui.screen();
+            script.inject(screen.api, u.host);
+            same(xy(new float[]{FakeUi.SCREEN_WIDTH - script.panel().width(), 0}), xy(screen.corner(script.panel().getPanel())),
+                    "pulled in from the right, down from above the top");
+        });
+
+        test("advance: in the campaign the panel follows the campaign UI every frame; elsewhere it is left alone", u -> {
+            CampaignMultiLineScreenPlugin script = new CampaignMultiLineScreenPlugin();
+            check(!script.isDone() && script.runWhilePaused(), "it runs for good, also while the game is paused");
+            FakeUi.CampaignScreen screen = u.ui.screen();
+            script.inject(screen.api, u.host);
+            u.ui.world.campaignUi = campaignUi(true, false, false, null); // the UI hidden (H)
+            u.ui.state = GameState.TITLE;
+            script.advance(0.1f);
+            same(1, screen.children.size(), "outside the campaign: left on the screen");
+            u.ui.state = GameState.CAMPAIGN;
+            script.advance(0.1f);
+            same(0, screen.children.size(), "UI hidden: off the screen");
+            script.advance(0.1f);
+            same(0, screen.children.size(), "still off");
+            u.ui.world.campaignUi = campaignUi(false, false, false, null);
+            script.advance(0.1f);
+            same(Collections.singletonList(script.panel().getPanel()), screen.children, "back on the screen, once");
+        });
+    }
+
+    /** Puts a new panel on a new fake screen through the script, as a game load does; where its top left went, as "x, y". */
+    private static String injectedAt(Ui u) {
+        CampaignMultiLineScreenPlugin script = new CampaignMultiLineScreenPlugin();
+        FakeUi.CampaignScreen screen = u.ui.screen();
+        script.inject(screen.api, u.host);
+        same(Collections.singletonList(script.panel().getPanel()), screen.children, "the panel is on the screen");
+        return xy(screen.corner(script.panel().getPanel()));
     }
 
     /** The campaign UI as shouldShow asks it. */

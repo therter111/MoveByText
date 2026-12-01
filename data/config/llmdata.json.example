@@ -43,7 +43,8 @@
     "minConfidence": 0.5,
     "timeoutSeconds": 30
     # Optional: which of the mod's fixes for spaCy's mistakes run, e.g. "rules": ["cancel", "faction"], or "all"
-    # or "none". Without it the default set runs; nlp/spacy/README.md explains each one.
+    # or "none". Without it, or without one known name in it, the default set runs; nlp/spacy/README.md explains
+    # each one.
   },
 
   # ---- Gemini (used when provider is "gemini") ----

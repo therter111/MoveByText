@@ -40,12 +40,7 @@ public class CampaignMultiLineScreenPlugin implements EveryFrameScript {
         if (Global.getSettings().getCurrentState() != GameState.CAMPAIGN) return;
         pollReply();
         if (injected) {
-            // Off the screen while the UI is hidden (H), a dialog or menu is open, or a core tab (map, intel...)
-            boolean show = shouldShow(Global.getSector().getCampaignUI());
-            if (show != panel.isShown()) {
-                log.info("MoveByText panel " + (show ? "shown again" : "hidden while the campaign UI is hidden or covered"));
-                panel.setShown(show);
-            }
+            follow(Global.getSector().getCampaignUI());
             return;
         }
         // 2. Inject the panel from advance, once
@@ -60,23 +55,42 @@ public class CampaignMultiLineScreenPlugin implements EveryFrameScript {
             final AppState campaignState = AppDriver.getInstance().getCurrentState();
             final UIPanelAPI screen = (UIPanelAPI) RolfLectionUtil.invokeMethodDirectly(getScreenPanelMethod, campaignState);
 
-            // 4. Create the panel
-            EditorHost host = MoveByTextImpl.host();
-            panel = new MultiLineTextFieldPanel(host);
-
-            // 5. Inject into the root panel: where it was dragged to, else panelPosition, else the left edge; on screen
-            float[] at = host.state().position != null ? host.state().position
-                    : host.startPosition() != null ? host.startPosition() : PanelPlacement.defaultTopLeft();
-            at = PanelPlacement.clamp(at[0], at[1], panel.width(), panel.height(),
-                    Global.getSettings().getScreenWidth(), Global.getSettings().getScreenHeight());
-            panel.attachTo(screen, at[0], at[1]);
-
-            injected = true;
+            // 4. Create the panel and inject it into the root panel
+            inject(screen, MoveByTextImpl.host());
         } catch (Exception e) {
             failedAttempts++;
             boolean givingUp = failedAttempts >= MAX_INJECT_ATTEMPTS;
             log.error("Could not add the MoveByText editor to the campaign screen (attempt " + failedAttempts + " of "
                     + MAX_INJECT_ATTEMPTS + (givingUp ? ", giving up until the next game load" : "") + ")", e);
+        }
+    }
+
+    /**
+     * Makes the panel and puts it on the screen: where the player dragged it, else at panelPosition, else at the left
+     * edge, and always all of it on the screen. From then on advance() only shows or hides it. The screen comes from
+     * the game through reflection, which only works in the game; the offline tests give a fake one here.
+     */
+    void inject(UIPanelAPI screen, EditorHost host) {
+        panel = new MultiLineTextFieldPanel(host);
+        float[] at = host.state().position != null ? host.state().position
+                : host.startPosition() != null ? host.startPosition() : PanelPlacement.defaultTopLeft();
+        at = PanelPlacement.clamp(at[0], at[1], panel.width(), panel.height(),
+                Global.getSettings().getScreenWidth(), Global.getSettings().getScreenHeight());
+        panel.attachTo(screen, at[0], at[1]);
+        injected = true;
+    }
+
+    /** The panel inject() made; null before. */
+    MultiLineTextFieldPanel panel() {
+        return panel;
+    }
+
+    /** Off the screen while the UI is hidden (H), a dialog or menu is open, or a core tab (map, intel...); else on it. */
+    private void follow(com.fs.starfarer.api.campaign.CampaignUIAPI ui) {
+        boolean show = shouldShow(ui);
+        if (show != panel.isShown()) {
+            log.info("MoveByText panel " + (show ? "shown again" : "hidden while the campaign UI is hidden or covered"));
+            panel.setShown(show);
         }
     }
 
