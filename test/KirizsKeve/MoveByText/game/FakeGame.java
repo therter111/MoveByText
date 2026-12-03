@@ -439,8 +439,10 @@ public final class FakeGame {
                         for (MarketAPI m : markets) if (m.getStarSystem() == args[0]) in.add(m);
                         return in;
                     });
+            // Its UI colors are what Misc.getBasePlayerColor() and getDarkPlayerColor() give; different, as in the game
             FactionAPI player = factions.containsKey("player") ? factions.get("player")
-                    : fake(FactionAPI.class, "faction player", "getId", "player", "isPlayerFaction", true);
+                    : fake(FactionAPI.class, "faction player", "getId", "player", "isPlayerFaction", true,
+                    "getBaseUIColor", new Color(170, 222, 255), "getDarkUIColor", new Color(31, 94, 112));
             return fake(SectorAPI.class, "sector",
                     "getStarSystems", (Answer) args -> new ArrayList<>(systems),
                     "getEconomy", economy,

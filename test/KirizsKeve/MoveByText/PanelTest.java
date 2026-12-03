@@ -6,10 +6,14 @@ import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.campaign.CampaignUIAPI;
 import com.fs.starfarer.api.campaign.CoreUITabId;
 import com.fs.starfarer.api.campaign.CustomUIPanelPlugin;
+import com.fs.starfarer.api.input.InputEventAPI;
+import com.fs.starfarer.api.util.Misc;
 import org.lwjgl.input.Keyboard;
 
 import java.awt.Color;
+import java.awt.HeadlessException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -19,9 +23,11 @@ import static KirizsKeve.MoveByText.Check.*;
  * Offline tests for the editor panel (MultiLineTextFieldPanel): the toggle button, its key and its "*", typing
  * (Enter, Shift+Enter, Backspace, Up, Down, Tab, Esc), Send, Cancel, Forget chat, Spawn and Discard, the waiting
  * state, what the conversation shows, the panel's size, putting it on the screen and dragging it by the grip, what
- * PanelState keeps across save loads, and when the panel is shown (CampaignMultiLineScreenPlugin.shouldShow).
- * FakeUi stands in for the game's UI and a fake EditorHost for the console. What the game draws (GL11) and real
- * keyboard focus can only be seen in the game.
+ * PanelState keeps across save loads, when the panel is shown (CampaignMultiLineScreenPlugin.shouldShow) and how the
+ * script puts it on the screen, what the panels draw, where the conversation is scrolled, and SystemClipboard.
+ * FakeUi stands in for the game's UI and records what is drawn; a fake EditorHost stands in for the console, and a
+ * fake SystemClipboard.Access for the system's clipboard. The drawing itself, and that the game hands the panel its input
+ * as FakeUi.dispatch does, can only be seen in the game.
  *
  * Run main() from IntelliJ, or every offline suite with AllOfflineTests.
  */
@@ -77,6 +83,7 @@ public class PanelTest {
         MultiLineTextFieldPanel panel = new MultiLineTextFieldPanel(host);
 
         void stop() {
+            SystemClipboard.use(null);
             ui.stop();
         }
 
@@ -84,13 +91,18 @@ public class PanelTest {
             return ui.panel(panel.getPanel());
         }
 
-        /** Opens the editor with the toggle button, gives its box the keyboard and draws the first frame. */
+        /** Opens the editor with the toggle button, which gives its box the keyboard, and draws the first frame. */
         CustomUIPanelPlugin open() {
             ui.click(ui.button("Fleet commands (F9)"));
             CustomUIPanelPlugin editor = editor();
-            ui.field().focus = true; // the box's focus field: the newest text field
             editor.advance(0.1f);
             return editor;
+        }
+
+        /** A click on the map, far from the panel, handed to the panel as the game hands it. */
+        void clickMap() {
+            mouse(FakeUi.MouseAction.PRESS, 1500, 900);
+            mouse(FakeUi.MouseAction.RELEASE, 1500, 900);
         }
 
         CustomUIPanelPlugin editor() {
@@ -251,8 +263,7 @@ public class PanelTest {
         test("typing: keys only count while the box has the keyboard", u -> {
             u.open();
             u.host.state.editor.setText("spawn pirates");
-            u.ui.field().focus = false;
-            u.editor().advance(0.1f); // a frame without focus, so hadFocus is false too
+            u.clickMap();
             check(!FakeUi.type(u.editor(), 'x').consumed, "a letter left to the game");
             FakeUi.Key enter = u.press(Keyboard.KEY_RETURN, false);
             check(!enter.consumed, "Enter left to the game");
@@ -383,15 +394,63 @@ public class PanelTest {
             has(u.hintShown(), "Type an order", "empty again: the hint again");
         });
 
-        test("typing: the focus field the game types into is emptied every frame, so nothing is typed twice", u -> {
+        test("typing: no game text field in the panel, which the game would hand every key before the editor", u -> {
             u.open();
-            u.ui.field().text = "s"; // the game's own field took the letter too
-            FakeUi.type(u.editor(), 's');
-            same("", u.ui.field().text, "emptied after the keys");
-            same("s", u.text(), "the letter once");
-            u.ui.field().text = "x";
-            u.editor().advance(0.1f);
-            same("", u.ui.field().text, "and on every frame");
+            for (FakeUi.Tooltip t : u.ui.tooltips) same(0, t.fields.size(), "text fields in a tooltip");
+        });
+
+        test("typing: keys handed to the whole panel, as the game hands them, reach the box", u -> {
+            u.open();
+            check(FakeUi.type(u.panel, 's').consumed, "a letter taken");
+            FakeUi.press(u.panel, Keyboard.KEY_RETURN, false, true);
+            FakeUi.type(u.panel, 'p');
+            same("s\np", u.text(), "typed, a new line between");
+            check(!FakeUi.press(u.panel, Keyboard.KEY_F9, false, false).consumed, "the panel's own key left to its button");
+        });
+
+        test("typing: a click on the map gives the keys back to the game; one elsewhere in the editor doesn't; one in the box takes them", u -> {
+            u.open();
+            FakeUi.Position editor = u.ui.panelOf("EditorPanel").position;
+            editor.x = 100;
+            editor.y = 100;
+            editor.width = 700;
+            editor.height = 400;
+            float[] box = u.placeBox(110, 140, 0, 0);
+            u.mouse(FakeUi.MouseAction.PRESS, 400, 450); // the conversation
+            check(u.area().hasFocus(), "still typing after a click on the conversation");
+            u.clickMap();
+            check(!u.area().hasFocus(), "the map's: the keys are the game's");
+            check(!FakeUi.type(u.panel, 'm').consumed, "M left to the game (the map)");
+            check(FakeUi.mouse(u.area(), FakeUi.MouseAction.PRESS, box[0], box[1]).consumed, "the click in the box taken");
+            check(u.area().hasFocus(), "typing again");
+            check(FakeUi.type(u.panel, 'm').consumed, "M typed");
+            same("m", u.text(), "the text");
+        });
+
+        test("typing: hiding the panel gives the keys back to the game; showing it again doesn't take them", u -> {
+            u.panel.attachTo(u.ui.screen().api, 20, 120);
+            u.open();
+            check(u.area().hasFocus(), "typing");
+            u.panel.setShown(false);
+            u.panel.setShown(true);
+            check(!u.area().hasFocus(), "the keys are the game's until the box is clicked");
+        });
+
+        test("typing: a held key repeats; held Enter sends once, held Esc closes once", u -> {
+            u.open();
+            u.type("spawn");
+            FakeUi.Key back = FakeUi.press(u.editor(), new FakeUi.Key(Keyboard.KEY_BACK, '\0', false, false, false, true));
+            check(back.consumed, "a held Backspace taken");
+            same("spaw", u.text(), "and repeated");
+            FakeUi.press(u.editor(), new FakeUi.Key(Keyboard.KEY_N, 'n', false, false, false, true));
+            same("spawn", u.text(), "a held letter repeats too");
+            FakeUi.press(u.editor(), new FakeUi.Key(Keyboard.KEY_RETURN, '\0', false, true, false, true));
+            same("spawn\n", u.text(), "a held Shift+Enter: new lines");
+            FakeUi.Key enter = FakeUi.press(u.editor(), new FakeUi.Key(Keyboard.KEY_RETURN, '\0', false, false, false, true));
+            check(enter.consumed, "a held Enter taken");
+            same(0, u.host.sent.size(), "but not sent again and again");
+            FakeUi.Key esc = FakeUi.press(u.editor(), new FakeUi.Key(Keyboard.KEY_ESCAPE, '\0', false, false, false, true));
+            check(esc.consumed && u.host.state.editorOpen, "a held Esc taken, the editor still open: the press closed it");
         });
 
         // ------------------------------------------------------------------------------------------
@@ -615,7 +674,9 @@ public class PanelTest {
             u.type("from before the load");
             u.press(Keyboard.KEY_RETURN, false);
             new MultiLineTextFieldPanel(u.host); // the panel made again after a save load
-            u.ui.field().focus = true;
+            check(!u.area().hasFocus(), "after a load the keys are the game's");
+            float[] in = u.placeBox(100, 300, 0, 0);
+            FakeUi.mouse(u.area(), FakeUi.MouseAction.PRESS, in[0], in[1]);
             u.press(Keyboard.KEY_UP, true);
             same("from before the load", u.text(), "the new panel's Ctrl+Up");
         });
@@ -999,6 +1060,374 @@ public class PanelTest {
             script.advance(0.1f);
             same(Collections.singletonList(script.panel().getPanel()), screen.children, "back on the screen, once");
         });
+
+        test("advance: on the first campaign frame the panel is put on the screen the script finds, once", u -> {
+            FakeUi.CampaignScreen screen = u.ui.screen();
+            int[] asked = {0};
+            CampaignMultiLineScreenPlugin script = new CampaignMultiLineScreenPlugin(() -> {
+                asked[0]++;
+                return screen.api;
+            }, u.host);
+            u.ui.state = GameState.TITLE;
+            script.advance(0.1f);
+            same(0, asked[0], "not outside the campaign");
+            same(null, script.panel(), "no panel yet");
+            u.ui.state = GameState.CAMPAIGN;
+            script.advance(0.1f);
+            script.advance(0.1f);
+            same(1, asked[0], "the screen is looked for once");
+            same(Collections.singletonList(script.panel().getPanel()), screen.children, "the panel is on it, once");
+        });
+
+        test("advance: a screen that can't be found is looked for again next frame, five times at most", u -> {
+            int[] asked = {0};
+            CampaignMultiLineScreenPlugin script = new CampaignMultiLineScreenPlugin(() -> {
+                asked[0]++;
+                throw new IllegalStateException("no campaign screen yet");
+            }, u.host);
+            for (int i = 0; i < 8; i++) script.advance(0.1f);
+            same(5, asked[0], "five tries, then it gives up until the next game load");
+            same(null, script.panel(), "no panel");
+        });
+
+        // ------------------------------------------------------------------------------------------
+        // What the panels draw, through FakeUi's recording Canvas
+        // ------------------------------------------------------------------------------------------
+
+        test("draw: the box is a dark rectangle with a border, bright while it has the keyboard", u -> {
+            u.open();
+            FakeUi.Position at = boxAt(u, 100, 300);
+            float right = 100 + at.width, top = 300 + u.area().height();
+            u.ui.drawn.clear();
+            u.area().renderBelow(0.5f);
+            same(Arrays.asList("begin", FakeUi.color(Color.BLACK, 0.6f * 0.5f), FakeUi.shape("rect", 100, 300, right, top),
+                    FakeUi.color(Misc.getBasePlayerColor(), 0.5f), FakeUi.shape("outline", 100, 300, right, top), "end"),
+                    u.ui.drawn, "with the keyboard: the base player color");
+            u.clickMap();
+            u.ui.drawn.clear();
+            u.area().renderBelow(1f);
+            same(FakeUi.color(Misc.getDarkPlayerColor(), 1f), u.ui.drawn.get(3), "without it: the dark one");
+        });
+
+        test("draw: the selection is shaded on each line it covers, the line break with it", u -> {
+            u.open();
+            u.type("spawn pirates\nnear Jangala");
+            u.host.state.editor.moveTo(6, false);
+            u.host.state.editor.moveTo(18, true);
+            same("pirates\nnear", u.host.state.editor.selected(), "selected");
+            boxAt(u, 100, 300);
+            float x = 100 + TextAreaPanel.INSET, top = 300 + u.area().height() - TextAreaPanel.INSET;
+            float line = u.area().lineHeight(), w = FakeUi.CHAR_WIDTH;
+            u.ui.drawn.clear();
+            u.area().renderBelow(1f);
+            same(Arrays.asList(FakeUi.color(Misc.getDarkPlayerColor(), 0.9f),
+                    FakeUi.shape("rect", x + 6 * w, top - line, x + 13 * w + 4, top), // "pirates" and a bit for the break
+                    FakeUi.shape("rect", x, top - 2 * line, x + 4 * w, top - line)),  // "near"
+                    u.ui.drawn.subList(3, 6), "a shade on each line, after the background");
+
+            u.host.state.editor.moveTo(0, false);
+            u.host.state.editor.moveTo(5, true);
+            u.ui.drawn.clear();
+            u.area().renderBelow(1f);
+            same(FakeUi.shape("rect", x, top - line, x + 5 * w, top), u.ui.drawn.get(4), "\"spawn\": no more than the word");
+            same(FakeUi.color(Misc.getBasePlayerColor(), 1f), u.ui.drawn.get(5), "one line, one shade, then the border");
+        });
+
+        test("draw: the cursor blinks where the text cursor is, only while the box has the keyboard", u -> {
+            u.open();
+            u.type("spawn\npirates");
+            TextAreaPanel area = u.area();
+            boxAt(u, 100, 300);
+            float cx = 100 + TextAreaPanel.INSET + 7 * FakeUi.CHAR_WIDTH; // right of "pirates"
+            float rowTop = 300 + area.height() - TextAreaPanel.INSET - area.lineHeight(); // the second line
+            u.ui.drawn.clear();
+            area.render(1f);
+            same(Arrays.asList("begin", FakeUi.color(Misc.getTextColor(), 1f),
+                    FakeUi.shape("rect", cx, rowTop - area.lineHeight() + 2, cx + 1.5f, rowTop - 1), "end"),
+                    u.ui.drawn, "a thin bar on the cursor's line");
+
+            area.advance(TextAreaPanel.BLINK_SECONDS);
+            check(!area.cursorShown(), "off for the second half of the blink");
+            u.ui.drawn.clear();
+            area.render(1f);
+            same(0, u.ui.drawn.size(), "so nothing is drawn");
+            area.advance(TextAreaPanel.BLINK_SECONDS);
+            check(area.cursorShown(), "then on again");
+            area.advance(TextAreaPanel.BLINK_SECONDS);
+            u.type("!");
+            check(area.cursorShown(), "typing shows it at once");
+            u.clickMap();
+            check(!area.cursorShown(), "never without the keyboard");
+            u.ui.drawn.clear();
+            area.render(1f);
+            same(0, u.ui.drawn.size(), "nothing drawn then");
+        });
+
+        test("draw: no cursor while its line is scrolled out of the box", u -> {
+            u.open();
+            u.type("1\n2\n3\n4\n5\n6\n7\n8");
+            float[] in = u.placeBox(100, 300, 0, 0);
+            for (int i = 0; i < 3; i++) FakeUi.mouse(u.area(), FakeUi.MouseAction.WHEEL_UP, in[0], in[1]);
+            same(0, u.area().firstLine(), "scrolled to the top");
+            check(u.area().cursorShown(), "the cursor is on");
+            u.ui.drawn.clear();
+            u.area().render(1f);
+            same(0, u.ui.drawn.size(), "but its line, the 8th, isn't shown, so neither is it");
+        });
+
+        test("draw: the grip is a dark square with two columns of dots, brighter while it is dragged", u -> {
+            float[] grip = u.attach(u.ui.screen(), 20, 120);
+            FakeUi.Position at = u.outer().position;
+            float left = at.x + MultiLineTextFieldPanel.CLOSED_WIDTH - MultiLineTextFieldPanel.GRIP_WIDTH, top = at.y + at.height;
+            u.ui.drawn.clear();
+            u.panel.renderBelow(1f);
+            List<String> d = u.ui.drawn;
+            same(Arrays.asList("begin", FakeUi.color(Color.BLACK, 0.7f),
+                    FakeUi.shape("rect", left, at.y, left + MultiLineTextFieldPanel.GRIP_WIDTH, top),
+                    FakeUi.color(Misc.getBasePlayerColor(), 0.7f)), d.subList(0, 4), "the square, then the dots' color");
+            same(13, d.size(), "8 dots and the end");
+            same(FakeUi.shape("rect", left + 5, top - 7, left + 7, top - 5), d.get(4), "the first dot, top left");
+            same(FakeUi.shape("rect", left + 11, top - 22, left + 13, top - 20), d.get(11), "the last, bottom right");
+            same("end", d.get(12), "ended");
+
+            u.mouse(FakeUi.MouseAction.PRESS, grip[0], grip[1]);
+            u.ui.drawn.clear();
+            u.panel.renderBelow(1f);
+            same(FakeUi.color(Misc.getBasePlayerColor(), 1f), u.ui.drawn.get(3), "the dots at full strength while dragged");
+        });
+
+        test("draw: the open editor's corner has three strokes; while it is dragged, the new size is outlined", u -> {
+            u.ui.drawn.clear();
+            u.panel.render(1f);
+            same(0, u.ui.drawn.size(), "nothing while the editor is closed");
+
+            float[] corner = u.attachOpen(20, 120);
+            FakeUi.Position at = u.outer().position;
+            float right = at.x + at.width, bottom = at.y, top = at.y + at.height;
+            u.ui.drawn.clear();
+            u.panel.render(1f);
+            same(Arrays.asList("begin", FakeUi.color(Misc.getBasePlayerColor(), 0.7f),
+                    FakeUi.shape("line", right - 3.5f, bottom + 1, right - 1, bottom + 3.5f),
+                    FakeUi.shape("line", right - 7f, bottom + 1, right - 1, bottom + 7f),
+                    FakeUi.shape("line", right - 10.5f, bottom + 1, right - 1, bottom + 10.5f), "end"),
+                    u.ui.drawn, "three strokes across the corner");
+
+            u.mouse(FakeUi.MouseAction.PRESS, corner[0], corner[1]);
+            u.mouse(FakeUi.MouseAction.MOVE, corner[0] + 100, corner[1] - 50);
+            u.ui.drawn.clear();
+            u.panel.render(1f);
+            same(FakeUi.color(Misc.getBasePlayerColor(), 1f), u.ui.drawn.get(1), "at full strength while dragged");
+            same(FakeUi.shape("outline", at.x, top, at.x + 820, top - 485), u.ui.drawn.get(5),
+                    "the size it will have, from the top left corner, which stays");
+        });
+
+        test("draw: the editor is a dark rectangle with a border under everything in it, and nothing over it", u -> {
+            u.open();
+            FakeUi.Position at = u.ui.panelOf("EditorPanel").position;
+            at.x = 20;
+            at.y = 100;
+            at.width = 720;
+            at.height = 400;
+            u.ui.drawn.clear();
+            u.editor().renderBelow(1f);
+            same(Arrays.asList("begin", FakeUi.color(Color.BLACK, 0.85f), FakeUi.shape("rect", 20, 100, 740, 500),
+                    FakeUi.color(Misc.getDarkPlayerColor(), 1f), FakeUi.shape("outline", 20, 100, 740, 500), "end"),
+                    u.ui.drawn, "background and border");
+            u.ui.drawn.clear();
+            u.editor().render(1f);
+            same(0, u.ui.drawn.size(), "render draws nothing");
+        });
+
+        test("draw: a whole frame of every panel the editor is made of; each drawing that begins ends", u -> {
+            u.attachOpen(20, 120);
+            u.type("spawn pirates");
+            u.press(Keyboard.KEY_A, true); // a selection, so the box shades it too
+            u.ui.drawn.clear();
+            for (FakeUi.Panel p : new ArrayList<>(u.ui.panels)) {
+                p.plugin.advance(0.1f);
+                p.plugin.processInput(Collections.<InputEventAPI>emptyList());
+                p.plugin.renderBelow(1f);
+                p.plugin.render(1f);
+            }
+            check(u.ui.drawn.size() > 10, "the panels drew");
+            int open = 0;
+            for (String call : u.ui.drawn) {
+                if (call.equals("begin")) open++;
+                if (call.equals("end")) open--;
+                check(open == 0 || open == 1, "a begin without an end before it, or an end without a begin: " + call);
+                if (!call.equals("begin") && !call.equals("end")) check(open == 1, "drawn outside begin/end: " + call);
+            }
+            same(0, open, "everything begun was ended");
+        });
+
+        // ------------------------------------------------------------------------------------------
+        // Input the panels leave to others
+        // ------------------------------------------------------------------------------------------
+
+        test("mouse: the box leaves keys, a release or move it didn't start, and the wheel outside it alone", u -> {
+            u.open();
+            u.type("spawn pirates");
+            float[] in = u.placeBox(100, 300, 0, 3);
+            check(!FakeUi.press(u.area(), Keyboard.KEY_A, false, false).consumed, "a key: the editor's, not the box's");
+            check(!FakeUi.mouse(u.area(), FakeUi.MouseAction.RELEASE, in[0], in[1]).consumed, "a release without a press");
+            check(!FakeUi.mouse(u.area(), FakeUi.MouseAction.MOVE, in[0], in[1]).consumed, "a move without a press");
+            check(!FakeUi.mouse(u.area(), FakeUi.MouseAction.WHEEL_UP, in[0], in[1] + 500).consumed, "the wheel above the box");
+            same("spawn pirates", u.text(), "the text");
+            same(13, u.host.state.editor.cursor(), "and the cursor stay");
+        });
+
+        test("typing: the editor leaves mouse events and released keys alone, even while it has the keyboard", u -> {
+            u.open();
+            u.type("spawn");
+            float[] in = u.placeBox(100, 300, 0, 0);
+            FakeUi.Mouse click = new FakeUi.Mouse(FakeUi.MouseAction.PRESS, Math.round(in[0]), Math.round(in[1]));
+            u.editor().processInput(Collections.singletonList(click.api)); // the plugin alone, without the box first
+            check(!click.consumed, "a click is for the box");
+            InputEventAPI letGo = FakeGame.fake(InputEventAPI.class, "A let go", "isKeyboardEvent", true,
+                    "isKeyDownEvent", false, "getEventValue", Keyboard.KEY_A, "getEventChar", 'a');
+            u.editor().processInput(Collections.singletonList(letGo));
+            same("spawn", u.text(), "a released key types nothing");
+        });
+
+        test("drag: keys, and a press something else already took, are left alone", u -> {
+            float[] grip = u.attach(u.ui.screen(), 20, 120);
+            check(!FakeUi.press(u.panel, Keyboard.KEY_A, false, false).consumed, "a key");
+            FakeUi.Mouse taken = new FakeUi.Mouse(FakeUi.MouseAction.PRESS, Math.round(grip[0]), Math.round(grip[1]));
+            taken.consumed = true;
+            u.panel.processInput(Collections.singletonList(taken.api));
+            check(!u.mouse(FakeUi.MouseAction.MOVE, grip[0] + 100, grip[1]).consumed, "no drag began");
+            same("20.0, 120.0", xy(u.panel.topLeft()), "the panel stays");
+        });
+
+        test("buttons: a click that doesn't come from the right button does nothing", u -> {
+            u.open();
+            u.type("spawn pirates");
+            FakeUi.Button send = u.ui.button("Send");
+            send.in.delegate.actionPerformed(send.data, "not a button");
+            same(0, u.host.sent.size(), "nothing sent");
+            FakeUi.Button toggle = u.ui.button("Fleet commands (F9)");
+            toggle.in.delegate.actionPerformed(toggle.data, "not a button");
+            toggle.in.delegate.actionPerformed(send.data, send.api);
+            check(u.host.state.editorOpen, "the editor stays open");
+        });
+
+        test("Esc: two in one frame close the editor once", u -> {
+            u.open();
+            FakeUi.Key first = new FakeUi.Key(Keyboard.KEY_ESCAPE, '\0', false, false, false);
+            FakeUi.Key second = new FakeUi.Key(Keyboard.KEY_ESCAPE, '\0', false, false, false);
+            u.editor().processInput(Arrays.asList(first.api, second.api));
+            check(first.consumed && second.consumed, "both the editor's");
+            check(!u.host.state.editorOpen, "closed");
+            u.ui.click(u.ui.button("Fleet commands (F9)"));
+            same(1, Collections.frequency(u.outer().children, u.ui.panelOf("EditorPanel").api), "open again, in the panel once");
+        });
+
+        test("resize: letting go where the corner was pressed keeps the size and the editor", u -> {
+            float[] corner = u.attachOpen(20, 120);
+            CustomUIPanelPlugin before = u.editor();
+            u.mouse(FakeUi.MouseAction.PRESS, corner[0], corner[1]);
+            check(u.mouse(FakeUi.MouseAction.RELEASE, corner[0], corner[1]).consumed, "the release is taken");
+            same(MultiLineTextFieldPanel.DEFAULT_WIDTH + ", " + MultiLineTextFieldPanel.DEFAULT_HEIGHT, xy(u.host.state.size),
+                    "the size it has, kept");
+            check(u.editor() == before, "the same editor, not a new one");
+        });
+
+        test("clipboard: Ctrl+V with nothing on the clipboard changes nothing", u -> {
+            u.open();
+            u.type("spawn");
+            u.host.clipboard = "";
+            check(u.press(Keyboard.KEY_V, true).consumed, "still the editor's key");
+            same("spawn", u.text(), "the text stays");
+            check(!u.ui.logText().contains("Pasted"), "nothing said");
+        });
+
+        // ------------------------------------------------------------------------------------------
+        // Where the conversation is scrolled
+        // ------------------------------------------------------------------------------------------
+
+        test("conversation: opens at its end; stays where the player scrolled up as lines come; sending goes to the end", u -> {
+            u.open();
+            for (int i = 0; i < 30; i++) u.host.state.add("line " + i, Color.WHITE);
+            new TerminalLog("TEST", PanelTest.class).show("line 30");
+            u.editor().advance(0.1f);
+            FakeUi.Tooltip log = conversation(u);
+            check(end(log) > 0, "longer than the room for it");
+            same(end(log), log.yOffset, "at its end");
+
+            log.yOffset = 0f; // the player scrolls to the top
+            new TerminalLog("TEST", PanelTest.class).show("line 31");
+            u.editor().advance(0.1f);
+            FakeUi.Tooltip next = conversation(u);
+            check(next != log, "a new conversation, with the new line");
+            same(0f, next.yOffset, "still at the top, where the player is reading");
+
+            next.yOffset = end(next); // back at the end: it follows the end
+            new TerminalLog("TEST", PanelTest.class).show("line 32");
+            u.editor().advance(0.1f);
+            same(end(conversation(u)), conversation(u).yOffset, "at the new end");
+
+            conversation(u).yOffset = 0f;
+            u.type("spawn pirates");
+            u.press(Keyboard.KEY_RETURN, false);
+            same(end(conversation(u)), conversation(u).yOffset, "sending shows the end, wherever it was");
+        });
+
+        // ------------------------------------------------------------------------------------------
+        // The system clipboard, through a fake Access: the tests never touch the player's clipboard
+        // ------------------------------------------------------------------------------------------
+
+        test("system clipboard: read and written through the system; nothing on it reads as empty", u -> {
+            String[] onIt = {"a huge fleet"};
+            List<String> written = new ArrayList<>();
+            SystemClipboard.use(new SystemClipboard.Access() {
+                @Override public String read() { return onIt[0]; }
+                @Override public void write(String text) { written.add(text); }
+            });
+            same("a huge fleet", SystemClipboard.read(), "read");
+            onIt[0] = null;
+            same("", SystemClipboard.read(), "nothing on it");
+            check(SystemClipboard.write("spawn pirates"), "written");
+            same(Collections.singletonList("spawn pirates"), written, "what reached the system");
+        });
+
+        test("system clipboard: when the system fails, nothing is read and nothing written, and the editor goes on", u -> {
+            for (Throwable failure : new Throwable[]{new IllegalStateException("clipboard busy"), new HeadlessException(),
+                    new UnsatisfiedLinkError("no lwjgl in java.library.path")}) {
+                SystemClipboard.use(new SystemClipboard.Access() {
+                    @Override public String read() { throw unchecked(failure); }
+                    @Override public void write(String text) { throw unchecked(failure); }
+                });
+                same("", SystemClipboard.read(), "read with " + failure);
+                check(!SystemClipboard.write("x"), "write with " + failure);
+            }
+        });
+    }
+
+    /** Tells the box where the game says it is: bottom left at (x, y). Its position, with the size the box set. */
+    private static FakeUi.Position boxAt(Ui u, float x, float y) {
+        FakeUi.Position at = u.ui.panelOf("TextAreaPanel").position;
+        at.x = x;
+        at.y = y;
+        return at;
+    }
+
+    /** The newest conversation: the newest tooltip with a scroller. */
+    private static FakeUi.Tooltip conversation(Ui u) {
+        for (int i = u.ui.tooltips.size() - 1; i >= 0; i--) {
+            if (u.ui.tooltips.get(i).scroller) return u.ui.tooltips.get(i);
+        }
+        throw new AssertionError("no conversation yet");
+    }
+
+    /** How far a conversation scrolls to show its end. */
+    private static float end(FakeUi.Tooltip log) {
+        return Math.max(0f, log.heightSoFar() - log.height);
+    }
+
+    /** The failure, thrown as what it is: a RuntimeException or an Error. */
+    private static RuntimeException unchecked(Throwable failure) {
+        if (failure instanceof RuntimeException) throw (RuntimeException) failure;
+        throw (Error) failure;
     }
 
     /** Puts a new panel on a new fake screen through the script, as a game load does; where its top left went, as "x, y". */

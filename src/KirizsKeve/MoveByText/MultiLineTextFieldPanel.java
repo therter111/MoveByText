@@ -4,7 +4,6 @@ import java.awt.Color;
 import java.util.List;
 
 import org.lwjgl.input.Keyboard;
-import org.lwjgl.opengl.GL11;
 
 import KirizsKeve.MoveByText.game.TerminalLog;
 import com.fs.starfarer.api.Global;
@@ -159,6 +158,7 @@ public class MultiLineTextFieldPanel extends CustomPanel {
             screen.removeComponent(getPanel());
             dragging = false;
             resizing = false;
+            editorPanel.blur(); // the keys go to the game again until the player clicks the box
         }
     }
 
@@ -295,21 +295,18 @@ public class MultiLineTextFieldPanel extends CustomPanel {
     public void renderBelow(float alpha) {
         PositionAPI p = getPos();
         float left = p.getX() + TOGGLE_WIDTH + GRIP_GAP, top = p.getY() + p.getHeight();
-        Color c = Misc.getBasePlayerColor();
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glColor4f(0f, 0f, 0f, 0.7f * alpha);
-        GL11.glRectf(left, top - BUTTON_HEIGHT, left + GRIP_WIDTH, top);
-        GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, (dragging ? 1f : 0.7f) * alpha);
+        Canvas canvas = Canvas.current();
+        canvas.begin();
+        canvas.color(0f, 0f, 0f, 0.7f * alpha);
+        canvas.rect(left, top - BUTTON_HEIGHT, left + GRIP_WIDTH, top);
+        canvas.color(Misc.getBasePlayerColor(), (dragging ? 1f : 0.7f) * alpha);
         for (int col = 0; col < 2; col++) {
             for (int row = 0; row < 4; row++) {
                 float dx = left + 5f + col * 6f, dy = top - 5f - row * 5f;
-                GL11.glRectf(dx, dy - 2f, dx + 2f, dy);
+                canvas.rect(dx, dy - 2f, dx + 2f, dy);
             }
         }
-        GL11.glPopAttrib();
+        canvas.end();
     }
 
     /** Over the open editor: the corner grip, three diagonal strokes, and while it is dragged, the new size's outline. */
@@ -318,28 +315,15 @@ public class MultiLineTextFieldPanel extends CustomPanel {
         if (!state.editorOpen) return;
         PositionAPI p = getPos();
         float right = p.getX() + p.getWidth(), bottom = p.getY(), left = p.getX(), top = p.getY() + p.getHeight();
-        Color c = Misc.getBasePlayerColor();
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, (resizing ? 1f : 0.7f) * alpha);
-        GL11.glBegin(GL11.GL_LINES);
+        Canvas canvas = Canvas.current();
+        canvas.begin();
+        canvas.color(Misc.getBasePlayerColor(), (resizing ? 1f : 0.7f) * alpha);
         for (int i = 1; i <= 3; i++) {
             float d = i * 3.5f;
-            GL11.glVertex2f(right - d, bottom + 1f);
-            GL11.glVertex2f(right - 1f, bottom + d);
+            canvas.line(right - d, bottom + 1f, right - 1f, bottom + d);
         }
-        GL11.glEnd();
-        if (resizing) {
-            GL11.glBegin(GL11.GL_LINE_LOOP);
-            GL11.glVertex2f(left, top);
-            GL11.glVertex2f(left + newWidth, top);
-            GL11.glVertex2f(left + newWidth, top - newHeight);
-            GL11.glVertex2f(left, top - newHeight);
-            GL11.glEnd();
-        }
-        GL11.glPopAttrib();
+        if (resizing) canvas.outline(left, top, left + newWidth, top - newHeight);
+        canvas.end();
     }
 
     /**
@@ -389,9 +373,6 @@ public class MultiLineTextFieldPanel extends CustomPanel {
         private boolean logChanged = true;
         /** The player sent something: the next conversation shows its end, wherever the old one was scrolled to. */
         private boolean toEnd = true;
-
-        /** Whether the box had the keyboard on the last frame, before this frame's key presses reached it. */
-        private boolean hadFocus = false;
 
         /** What was shown on the last frame, to redraw only what changed. */
         private boolean wasBusy = false;
@@ -478,6 +459,11 @@ public class MultiLineTextFieldPanel extends CustomPanel {
             textArea.focus();
         }
 
+        /** Gives the keyboard back to the game. */
+        void blur() {
+            textArea.blur();
+        }
+
         private void send() {
             switch (composer.send(editor.text(), host.isBusy())) {
                 case NOTHING:
@@ -529,22 +515,42 @@ public class MultiLineTextFieldPanel extends CustomPanel {
                     : Misc.getGrayColor());
         }
 
+        /**
+         * The keys, while the player is typing in the box; otherwise they belong to the game. The game hands this
+         * plugin what the children (the box, the buttons) left: a click that is still here missed them, and one
+         * outside the editor, on the map, gives the keyboard back to the game.
+         */
         @Override
         public void processInput(List<InputEventAPI> events) {
-            // Only while the player is typing here: otherwise the keys belong to the game
-            if (!hadFocus && !textArea.hasFocus()) return;
             for (InputEventAPI event : events) {
-                if (!event.isKeyboardEvent() || !event.isKeyDownEvent()) continue;
-                if (key(event)) event.consume();
+                if (event.isConsumed()) continue;
+                if (event.isMouseDownEvent()) {
+                    if (!contains(event.getX(), event.getY())) textArea.blur();
+                } else if (textArea.hasFocus() && event.isKeyboardEvent()
+                        && (event.isKeyDownEvent() || event.isRepeat())) {
+                    if (key(event)) event.consume();
+                }
             }
             textArea.sync();
         }
 
-        /** One key press while typing here; true when it is the editor's (nearly all are, so the game gets none). */
+        private boolean contains(float x, float y) {
+            PositionAPI p = getPos();
+            return x >= p.getX() && x <= p.getX() + p.getWidth() && y >= p.getY() && y <= p.getY() + p.getHeight();
+        }
+
+        /**
+         * One key press while typing here, or the repeat of a held one; true when it is the editor's (nearly all
+         * are, so the game gets none). Held Enter and Esc count once.
+         */
         private boolean key(InputEventAPI e) {
             int key = e.getEventValue();
             if (key == host.panelKey()) return false; // the toggle button's: it closes the editor
             boolean shift = e.isShiftDown();
+            if (e.isRepeat() && (key == Keyboard.KEY_ESCAPE
+                    || (!shift && (key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER)))) {
+                return true; // held: one send, one close
+            }
             // Ctrl+Alt is AltGr, which types characters such as @ on many keyboards: those are typed, not shortcuts
             boolean ctrl = e.isCtrlDown() && !e.isAltDown();
             switch (key) {
@@ -647,7 +653,6 @@ public class MultiLineTextFieldPanel extends CustomPanel {
 
         @Override
         public void advance(float delta) {
-            hadFocus = textArea.hasFocus();
             textArea.sync();
             showCount();
 
@@ -686,25 +691,13 @@ public class MultiLineTextFieldPanel extends CustomPanel {
         public void renderBelow(float alpha) {
             PositionAPI pos = getPos();
             float x = pos.getX(), y = pos.getY(), w = pos.getWidth(), h = pos.getHeight();
-            Color border = Misc.getDarkPlayerColor();
-
-            GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-
-            GL11.glColor4f(0f, 0f, 0f, 0.85f * alpha);
-            GL11.glRectf(x, y, x + w, y + h);
-
-            GL11.glColor4f(border.getRed() / 255f, border.getGreen() / 255f, border.getBlue() / 255f, alpha);
-            GL11.glBegin(GL11.GL_LINE_LOOP);
-            GL11.glVertex2f(x, y);
-            GL11.glVertex2f(x + w, y);
-            GL11.glVertex2f(x + w, y + h);
-            GL11.glVertex2f(x, y + h);
-            GL11.glEnd();
-
-            GL11.glPopAttrib();
+            Canvas canvas = Canvas.current();
+            canvas.begin();
+            canvas.color(0f, 0f, 0f, 0.85f * alpha);
+            canvas.rect(x, y, x + w, y + h);
+            canvas.color(Misc.getDarkPlayerColor(), alpha);
+            canvas.outline(x, y, x + w, y + h);
+            canvas.end();
         }
 
         @Override public void render(float alpha) {}

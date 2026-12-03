@@ -18,11 +18,29 @@ public class CampaignMultiLineScreenPlugin implements EveryFrameScript {
     /** Adding the panel is tried on this many frames; after that something is really wrong and it gives up. */
     private static final int MAX_INJECT_ATTEMPTS = 5;
 
+    /** Finds the campaign screen to put the panel on. In the game that takes reflection (findScreen). */
+    interface ScreenFinder {
+        UIPanelAPI find() throws Exception;
+    }
+
     private final Logger log = Global.getLogger(CampaignMultiLineScreenPlugin.class);
 
+    private final ScreenFinder finder;
+    private final EditorHost host;
     private boolean injected = false;
     private int failedAttempts = 0;
     private MultiLineTextFieldPanel panel;
+
+    /** The campaign screen through reflection, and the mod's console as the panel's host. */
+    public CampaignMultiLineScreenPlugin() {
+        this(CampaignMultiLineScreenPlugin::findScreen, MoveByTextImpl.host());
+    }
+
+    /** The offline tests give a fake screen (or one that can't be found) and a fake host here. */
+    CampaignMultiLineScreenPlugin(ScreenFinder finder, EditorHost host) {
+        this.finder = finder;
+        this.host = host;
+    }
 
     @Override
     public boolean isDone() {
@@ -47,22 +65,21 @@ public class CampaignMultiLineScreenPlugin implements EveryFrameScript {
         if (failedAttempts >= MAX_INJECT_ATTEMPTS) return;
 
         try {
-            // 3. Access CampaignState.getScreenPanel() via reflection as outlined in 'The UI Tree' section
-            final Object getScreenPanelMethod = RolfLectionUtil.getMethod(
-                    "getScreenPanel", CampaignState.class
-            );
-
-            final AppState campaignState = AppDriver.getInstance().getCurrentState();
-            final UIPanelAPI screen = (UIPanelAPI) RolfLectionUtil.invokeMethodDirectly(getScreenPanelMethod, campaignState);
-
-            // 4. Create the panel and inject it into the root panel
-            inject(screen, MoveByTextImpl.host());
+            // 3. Find the campaign screen, then create the panel and inject it into it
+            inject(finder.find(), host);
         } catch (Exception e) {
             failedAttempts++;
             boolean givingUp = failedAttempts >= MAX_INJECT_ATTEMPTS;
             log.error("Could not add the MoveByText editor to the campaign screen (attempt " + failedAttempts + " of "
                     + MAX_INJECT_ATTEMPTS + (givingUp ? ", giving up until the next game load" : "") + ")", e);
         }
+    }
+
+    /** CampaignState.getScreenPanel() through reflection, as outlined in 'The UI Tree' section. Only in the game. */
+    private static UIPanelAPI findScreen() throws Exception {
+        final Object getScreenPanelMethod = RolfLectionUtil.getMethod("getScreenPanel", CampaignState.class);
+        final AppState campaignState = AppDriver.getInstance().getCurrentState();
+        return (UIPanelAPI) RolfLectionUtil.invokeMethodDirectly(getScreenPanelMethod, campaignState);
     }
 
     /**

@@ -1,13 +1,10 @@
 package KirizsKeve.MoveByText;
 
-import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.ui.LabelAPI;
 import com.fs.starfarer.api.ui.PositionAPI;
-import com.fs.starfarer.api.ui.TextFieldAPI;
 import com.fs.starfarer.api.ui.TooltipMakerAPI;
 import com.fs.starfarer.api.util.Misc;
-import org.lwjgl.opengl.GL11;
 
 import java.awt.Color;
 import java.util.List;
@@ -15,12 +12,16 @@ import java.util.List;
 /**
  * The box the player writes in: a TextEditor's text, wrapped to the box's width (TextLayout), with the cursor, the
  * selection, and a hint while it is empty. The game's text field holds one line and can't show this, so the box
- * draws the text itself, one label per line it shows; more lines scroll. A game text field the size of the box,
- * invisible and always empty, only holds the keyboard focus, so the game keeps its hotkeys off while the player
- * types and knows when they click elsewhere.
+ * draws the text itself, one label per line it shows; more lines scroll.
+ *
+ * Whether the player is typing here (hasFocus) is the box's own: a click in it or opening the editor gives it the
+ * keyboard, a click outside the editor takes it away (blur). No game text field holds the focus: the game hands a
+ * focused text field every key before any panel, and the field keeps the characters, Backspace, Enter and Esc for
+ * itself, so the editor would never get them.
  *
  * The mouse is handled here (click, Shift+click, drag, double click, the wheel); the keys are the editor panel's,
- * which knows what Enter, Tab and Ctrl+Up do. Call sync() after changing the editor. Game thread only.
+ * which knows what Enter, Tab and Ctrl+Up do and consumes them, so the game's hotkeys stay off while the player types.
+ * Call sync() after changing the editor. Game thread only.
  */
 final class TextAreaPanel extends CustomPanel {
 
@@ -34,7 +35,6 @@ final class TextAreaPanel extends CustomPanel {
     private static final float LABEL_SLACK = 60f;
     /** The cursor is on, then off, this long. */
     static final float BLINK_SECONDS = 0.5f;
-    private static final Color TRANSPARENT = new Color(0, 0, 0, 0);
 
     private final TextEditor editor;
     private final float width;
@@ -43,7 +43,6 @@ final class TextAreaPanel extends CustomPanel {
     /** How wide a line of text may be. */
     private final float wrapWidth;
     private final String hint;
-    private final TextFieldAPI focusField;
     private final LabelAPI[] lineLabels = new LabelAPI[VISIBLE_LINES];
     /** What each line label shows now, to change only the ones that changed. */
     private final String[] shownLines = new String[VISIBLE_LINES];
@@ -62,6 +61,8 @@ final class TextAreaPanel extends CustomPanel {
     private float blink = 0f;
     /** The left button went down in the box and hasn't come up: moving the mouse selects. */
     private boolean selecting = false;
+    /** Whether the player is typing here: the editor's keys are on. */
+    private boolean focused = false;
 
     /** A box width pixels wide, as tall as VISIBLE_LINES lines need, showing hint while editor is empty. */
     TextAreaPanel(TextEditor editor, float width, String hint) {
@@ -84,19 +85,6 @@ final class TextAreaPanel extends CustomPanel {
 
         this.height = VISIBLE_LINES * lineHeight + 2 * INSET;
         getPos().setSize(width, height);
-
-        // Under the text: the field that holds the keyboard focus, as big as the box so a click anywhere is on it
-        TooltipMakerAPI holder = getTooltip(width, height, false);
-        focusField = holder.addTextField(width, height, Global.getSettings().getString("defaultFont"), 0f);
-        focusField.setMaxChars(PanelState.MAX_CHARS);
-        focusField.setLimitByStringWidth(false);
-        focusField.setHandleCtrlV(false); // the editor pastes itself
-        focusField.setUndoOnEscape(false); // Esc closes the editor
-        focusField.setColor(TRANSPARENT);
-        focusField.setBgColor(TRANSPARENT);
-        focusField.setBorderColor(TRANSPARENT);
-        focusField.hideCursor();
-        add(holder).inTL(0f, 0f);
         add(text).inTL(INSET, INSET);
 
         sync();
@@ -115,15 +103,21 @@ final class TextAreaPanel extends CustomPanel {
         return firstLine;
     }
 
-    /** Whether the player is typing here: the focus field has the keyboard. */
+    /** Whether the player is typing here. */
     boolean hasFocus() {
-        return focusField.hasFocus();
+        return focused;
     }
 
     /** Gives the box the keyboard. */
     void focus() {
-        focusField.grabFocus();
+        focused = true;
         blink = 0f;
+    }
+
+    /** Gives the keyboard back to the game. */
+    void blur() {
+        focused = false;
+        selecting = false;
     }
 
     /** The editor's text as the box wraps it now. */
@@ -142,10 +136,9 @@ final class TextAreaPanel extends CustomPanel {
 
     /**
      * Brings the box up to date with the editor: the lines it shows, the hint, and the scroll, which follows the
-     * cursor when the text or the cursor moved. Empties the focus field, which the game types into too.
+     * cursor when the text or the cursor moved.
      */
     void sync() {
-        if (!focusField.getText().isEmpty()) focusField.setText("");
         TextLayout l = layout();
         if (!editor.text().equals(syncedText) || editor.cursor() != syncedCursor) {
             int line = l.lineOf(editor.cursor());
@@ -237,17 +230,14 @@ final class TextAreaPanel extends CustomPanel {
         PositionAPI p = getPos();
         float x = p.getX(), y = p.getY();
         Color border = hasFocus() ? Misc.getBasePlayerColor() : Misc.getDarkPlayerColor();
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        Canvas canvas = Canvas.current();
+        canvas.begin();
 
-        GL11.glColor4f(0f, 0f, 0f, 0.6f * alpha);
-        GL11.glRectf(x, y, x + width, y + height);
+        canvas.color(0f, 0f, 0f, 0.6f * alpha);
+        canvas.rect(x, y, x + width, y + height);
 
         if (editor.hasSelection()) {
-            Color c = Misc.getDarkPlayerColor();
-            GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, 0.9f * alpha);
+            canvas.color(Misc.getDarkPlayerColor(), 0.9f * alpha);
             TextLayout l = layout();
             int from = editor.selectionStart(), to = editor.selectionEnd();
             for (int row = 0; row < VISIBLE_LINES && firstLine + row < l.lines(); row++) {
@@ -258,38 +248,30 @@ final class TextAreaPanel extends CustomPanel {
                 float left = x + INSET + l.xOnLine(line, start);
                 float right = x + INSET + l.xOnLine(line, end) + (pastEnd ? 4f : 0f);
                 float top = y + height - INSET - row * lineHeight;
-                GL11.glRectf(left, top - lineHeight, right, top);
+                canvas.rect(left, top - lineHeight, right, top);
             }
         }
 
-        GL11.glColor4f(border.getRed() / 255f, border.getGreen() / 255f, border.getBlue() / 255f, alpha);
-        GL11.glBegin(GL11.GL_LINE_LOOP);
-        GL11.glVertex2f(x, y);
-        GL11.glVertex2f(x + width, y);
-        GL11.glVertex2f(x + width, y + height);
-        GL11.glVertex2f(x, y + height);
-        GL11.glEnd();
-        GL11.glPopAttrib();
+        canvas.color(border, alpha);
+        canvas.outline(x, y, x + width, y + height);
+        canvas.end();
     }
 
     /** The cursor, over the text, blinking while the player types here. */
     @Override
     public void render(float alpha) {
-        if (!hasFocus() || blink >= BLINK_SECONDS) return;
+        if (!cursorShown()) return;
         TextLayout l = layout();
         int row = l.lineOf(editor.cursor()) - firstLine;
         if (row < 0 || row >= VISIBLE_LINES) return;
         PositionAPI p = getPos();
         float cx = p.getX() + INSET + l.x(editor.cursor());
         float top = p.getY() + height - INSET - row * lineHeight;
-        Color c = Misc.getTextColor();
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, alpha);
-        GL11.glRectf(cx, top - lineHeight + 2f, cx + 1.5f, top - 1f);
-        GL11.glPopAttrib();
+        Canvas canvas = Canvas.current();
+        canvas.begin();
+        canvas.color(Misc.getTextColor(), alpha);
+        canvas.rect(cx, top - lineHeight + 2f, cx + 1.5f, top - 1f);
+        canvas.end();
     }
 
     /** Whether the cursor is drawn at this moment, for the tests. */

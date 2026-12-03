@@ -13,13 +13,41 @@ import java.awt.datatransfer.StringSelection;
  */
 final class SystemClipboard {
 
+    /** The two calls that reach the system. The offline tests put their own in place, never the player's clipboard. */
+    interface Access {
+        /** The clipboard's text, or null when it holds none. */
+        String read();
+
+        void write(String text);
+    }
+
+    /** LWJGL reads, AWT writes. */
+    static final Access SYSTEM = new Access() {
+        @Override
+        public String read() {
+            return Sys.getClipboard();
+        }
+
+        @Override
+        public void write(String text) {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+        }
+    };
+
+    private static Access access = SYSTEM;
+
     private SystemClipboard() {
+    }
+
+    /** Puts another way to the clipboard in place, for the offline tests; null puts SYSTEM back. */
+    static void use(Access other) {
+        access = other == null ? SYSTEM : other;
     }
 
     /** The clipboard's text; empty when there is none or it can't be read. */
     static String read() {
         try {
-            String text = Sys.getClipboard();
+            String text = access.read();
             return text != null ? text : "";
         } catch (RuntimeException | LinkageError e) {
             Global.getLogger(SystemClipboard.class).warn("Could not read the clipboard", e);
@@ -30,7 +58,7 @@ final class SystemClipboard {
     /** Puts text on the clipboard; false when that didn't work. */
     static boolean write(String text) {
         try {
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+            access.write(text);
             return true;
         } catch (RuntimeException | LinkageError e) {
             Global.getLogger(SystemClipboard.class).warn("Could not write to the clipboard", e);

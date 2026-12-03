@@ -100,7 +100,10 @@ and stations.
 
 - run `python build.py` in this folder (Python 3, JDK 17 or newer). It compiles `src/`, writes the jar and runs
   the offline tests. `--no-test` skips the tests, `--test-only` leaves the jar alone, and `--filter WORD` runs only
-  the tests whose name contains WORD; or
+  the tests whose name contains WORD. `--coverage` also measures which code the tests run, with JaCoCo for Java and
+  coverage.py for the Python tools in `nlp/`, and writes HTML reports to `out/coverage/java/` and
+  `out/coverage/python/` (`python build.py --test-only --coverage`). It needs `jacocoagent.jar` and `jacococli.jar`
+  in `%USERPROFILE%\.tools\jacoco` (or `JACOCO_HOME`) and `pip install coverage`; it says where to get what's missing; or
 - build the IntelliJ project (JDK 17), whose "Create .jar" artifact writes the same jar.
 
 Every `build.py` run, even with `--no-test`, also runs `SandboxCheck`. Starsector loads mod code through its own
@@ -109,14 +112,15 @@ class loader, which refuses most of `java.io` (`File`, `ByteArrayOutputStream`..
 it runs that code, so a build that uses one of these fails right away.
 
 The offline tests need no game, network or API key. Where code asks `Global` for the sector or the settings,
-`FakeGame` stands in for them; `FakeUi` does the same for the panel's UI objects. Fleet creation itself is swapped out
+`FakeGame` stands in for them; `FakeUi` does the same for the panel's UI objects and records what the panels draw
+(they draw through `Canvas`, which is OpenGL in the game). Fleet creation itself is swapped out
 through `FleetSpawner`'s `FleetMaker`. `AllOfflineTests` runs every suite, and each also has its own `main()` for
 IntelliJ, with the mod folder as the working directory:
 
 | Suite | What it checks |
 |---|---|
 | `CommandParserTest`, `CommandBuilderTest` | Reading command tags, describing them in words, and turning NLU answers into them; the size and number words |
-| `CommandConsoleTest`, `ComposerTest`, `PanelTest` | One message at a time, Cancel, swapping the backend, at most 10 commands a reply, fleets that wait for Spawn or Discard; Send and Ctrl+Up/Down through earlier messages; the panel: toggle, hotkey and its "*", the keys and the mouse in the box, the clipboard, the count, Send/Cancel while busy, the waiting line, Tab, Esc, Clear, Spawn/Discard, Forget chat, its size, moving and resizing it, where it is put on the screen and when it is shown |
+| `CommandConsoleTest`, `ComposerTest`, `PanelTest` | One message at a time, Cancel, swapping the backend, at most 10 commands a reply, fleets that wait for Spawn or Discard; Send and Ctrl+Up/Down through earlier messages; the panel: toggle, hotkey and its "*", the keys (held ones too) and the mouse in the box, who gets the keys after a click on the map, the clipboard, the count, Send/Cancel while busy, the waiting line, Tab, Esc, Clear, Spawn/Discard, Forget chat, its size, moving and resizing it, where it is put on the screen and when it is shown, what it draws, where the conversation is scrolled, and `SystemClipboard` (through a fake, never the real clipboard) |
 | `TextEditorTest`, `NameCompleterTest`, `PanelPlacementTest` | How the box wraps the text and what every editing key does to the text, the cursor and the selection; which name Tab completes to; reading `panelPosition` and `panelSize` and keeping the panel on the screen |
 | `SettingsTest`, `GameLoadTest` | Where the prompt comes from, mod factions in it, the settings read again on every game load, also when the sector's names can't be read, `panelKey`, what the panel reaches through `MoveByTextImpl` |
 | `PlaceFinderTest`, `SectorNamesTest` | Which place a name means; which factions and places of the sector reach the NLP side and Tab completion |
@@ -129,10 +133,10 @@ IntelliJ, with the mod folder as the working directory:
 Some of these run Python, with the same interpreter as `build.py` (from IntelliJ: `python` on the PATH). `build.py`
 also runs the Python tests in `test/python/` (`python -m unittest discover -s test/python`): the training data
 generator, `nlu_data.py`, the evaluation scripts' helpers, the spaCy server's helpers that need no spaCy (`rules.py`,
-`server.py`), a syntax check of every `.py` file, and
+`server.py`), `build.py`'s coverage helpers, a syntax check of every `.py` file, and
 `nlp/spacy/test_distance.py`, which checks the Python copy of `distance()` against the same table as Java.
 `LlmPromptTest` sends real requests to the configured provider.
 
 Still only testable in the game: `FleetFactoryV3` filling a fleet with ships, what the panel draws (the box's text,
-cursor and selection), real keyboard focus and key repeat, the system clipboard, and whether the game caches
-`llmdata.json` and `systemPrompt.txt` between loads.
+cursor and selection), that the game hands the panel its input in the order `FakeUi` does, the system clipboard,
+and whether the game caches `llmdata.json` and `systemPrompt.txt` between loads.

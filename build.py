@@ -4,6 +4,13 @@
     python build.py --no-test          compile and write the jar only
     python build.py --test-only        compile and run the tests, leave the jar alone
     python build.py --filter history   run only the Java tests whose name contains "history"
+    python build.py --test-only --coverage   the tests, measuring which code they run (reports in out/coverage/)
+
+--coverage runs the Java tests with JaCoCo's agent and the Python tests under coverage.py, then writes HTML reports
+to out/coverage/java/ (the classes built from src/) and out/coverage/python/ (the tools in nlp/), and prints lines and
+branches per Java package and the Python total. It needs jacocoagent.jar and jacococli.jar in ~/.tools/jacoco (or
+JACOCO_HOME) and coverage.py for this Python; find_coverage_tools() says where to get them. Python code that the Java
+tests start is not measured. With --filter only the Java side is measured, as only the Java tests run.
 
 Every build also runs SandboxCheck on what it built: a JDK class Starsector refuses to load for mods (java.io.File,
 most of java.io and java.lang.reflect...) fails the build, because the game would only say so when running that code.
@@ -19,7 +26,9 @@ from here.
 """
 
 import argparse
+import csv
 import glob
+import io
 import os
 import shutil
 import subprocess
@@ -33,6 +42,15 @@ BUILD = os.path.join(MOD, "out", "build")
 JAR = os.path.join(MOD, "jars", "MoveByText.jar")
 JAVA_RELEASE = "17"  # the game's own JRE is Java 17
 TEST_MAIN = "KirizsKeve.MoveByText.AllOfflineTests"
+
+# --coverage: JaCoCo for the Java tests, coverage.py for the Python ones; everything lands in out/coverage/
+COVERAGE = os.path.join(MOD, "out", "coverage")
+JACOCO_EXEC = os.path.join(COVERAGE, "jacoco.exec")
+PYTHON_DATA = os.path.join(COVERAGE, "python.coverage")
+DEFAULT_JACOCO_HOME = os.path.join(os.path.expanduser("~"), ".tools", "jacoco")
+# The Python code measured is the nlp/ folder's tools; its two test scripts are left out
+PYTHON_SOURCE = os.path.join(MOD, "nlp")
+PYTHON_OMIT = ["*test_distance.py", "*test_rules.py"]
 
 
 def find_jdk():
@@ -95,9 +113,14 @@ def main():
     parser.add_argument("--no-test", action="store_true", help="only compile and write the jar")
     parser.add_argument("--test-only", action="store_true", help="compile and test, but don't write the jar")
     parser.add_argument("--filter", help="run only the tests whose name contains this")
+    parser.add_argument("--coverage", action="store_true",
+                        help="also measure which code the tests run (JaCoCo, coverage.py); reports in out/coverage/")
     args = parser.parse_args()
+    if args.coverage and args.no_test:
+        parser.error("--coverage measures the tests, so it can't go with --no-test")
 
     jdk = find_jdk()
+    jacoco = find_coverage_tools() if args.coverage else None
     cp = classpath()
     shutil.rmtree(BUILD, ignore_errors=True)
     classes = os.path.join(BUILD, "classes")
@@ -116,8 +139,17 @@ def main():
                "-cp", os.pathsep.join([test_classes, classes, cp]), TEST_MAIN]
     if args.filter:
         command.append(args.filter)
+    if jacoco:
+        shutil.rmtree(COVERAGE, ignore_errors=True)
+        os.makedirs(COVERAGE)
+        # Only the mod's own classes are instrumented; the report then keeps those from src/ (not the tests)
+        command.insert(1, "-javaagent:%s=destfile=%s,append=false,includes=KirizsKeve.*" % (jacoco[0], JACOCO_EXEC))
     java_tests = subprocess.run(command, cwd=MOD).returncode
-    python_tests = 0 if args.filter else python_checks()
+    python_tests = 0 if args.filter else python_checks(args.coverage)
+    if jacoco:
+        java_coverage_report(jdk, jacoco[1], classes)
+        if not args.filter:
+            python_coverage_report()
     sys.exit(1 if java_tests or python_tests else 0)
 
 
@@ -132,20 +164,108 @@ def sandbox_check(jdk, target):
         sys.exit("the sandbox check failed: the game would refuse to load part of the mod")
 
 
-def python_checks():
+def python_checks(coverage=False):
     """The checks written in Python that need nothing but the standard library; the number that failed.
 
     test/python/ holds unittest tests of the training tools and a syntax check of every .py file;
     nlp/spacy/test_distance.py checks rules.py's distance() against the table Java is tested against too.
+    With coverage, each run records which lines of nlp/ it ran, for python_coverage_report().
     """
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")  # no __pycache__ folders in the mod
-    runs = [[sys.executable, os.path.join(MOD, "nlp", "spacy", "test_distance.py")],
-            [sys.executable, "-m", "unittest", "discover", "-s", os.path.join(MOD, "test", "python"), "-t",
-             os.path.join(MOD, "test", "python")]]
+    if coverage:
+        env["COVERAGE_FILE"] = PYTHON_DATA
     failed = 0
-    for command in runs:
+    for command in python_commands(coverage):
         failed += subprocess.run(command, cwd=MOD, env=env).returncode != 0
     return failed
+
+
+def python_commands(coverage=False):
+    """The commands python_checks() runs: plain, or each under coverage.py with its own data file."""
+    python = [sys.executable]
+    if coverage:
+        python += ["-m", "coverage", "run", "--parallel-mode", "--branch", "--source", PYTHON_SOURCE,
+                   "--omit", ",".join(PYTHON_OMIT)]
+    tests = os.path.join(MOD, "test", "python")
+    return [python + [os.path.join(MOD, "nlp", "spacy", "test_distance.py")],
+            python + ["-m", "unittest", "discover", "-s", tests, "-t", tests]]
+
+
+def find_coverage_tools():
+    """(JaCoCo's agent jar, its command-line jar) for --coverage; exits with what to install when one is missing.
+
+    JaCoCo comes from JACOCO_HOME, else ~/.tools/jacoco: jacocoagent.jar and jacococli.jar, which are
+    org.jacoco.agent-<version>-runtime.jar and org.jacoco.cli-<version>-nodeps.jar from Maven Central, renamed.
+    coverage.py must be installed for the Python that runs this script (pip install coverage).
+    """
+    home = os.environ.get("JACOCO_HOME") or DEFAULT_JACOCO_HOME
+    agent, cli = os.path.join(home, "jacocoagent.jar"), os.path.join(home, "jacococli.jar")
+    if not (os.path.exists(agent) and os.path.exists(cli)):
+        sys.exit("--coverage needs JaCoCo's jacocoagent.jar and jacococli.jar in %s (or set JACOCO_HOME): "
+                 "org.jacoco.agent-<version>-runtime.jar and org.jacoco.cli-<version>-nodeps.jar from Maven "
+                 "Central, renamed." % home)
+    if subprocess.run([sys.executable, "-m", "coverage", "--version"], capture_output=True).returncode != 0:
+        sys.exit("--coverage needs coverage.py for %s: %s -m pip install coverage" % (sys.executable, sys.executable))
+    return agent, cli
+
+
+def jacoco_summary(csv_text):
+    """{package: [lines covered, lines, branches covered, branches]} from JaCoCo's CSV report, plus "total"."""
+    summary = {}
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        counts = [int(row["LINE_COVERED"]), int(row["LINE_COVERED"]) + int(row["LINE_MISSED"]),
+                  int(row["BRANCH_COVERED"]), int(row["BRANCH_COVERED"]) + int(row["BRANCH_MISSED"])]
+        for key in (row["PACKAGE"], "total"):
+            summary[key] = [a + b for a, b in zip(summary.get(key, [0, 0, 0, 0]), counts)]
+    return summary
+
+
+def percent(part, whole):
+    """'81%', or '-' when there is nothing to count."""
+    return "%d%%" % round(100.0 * part / whole) if whole else "-"
+
+
+def java_coverage_report(jdk, cli, classes):
+    """JaCoCo's HTML and CSV reports for the classes built from src/, and lines and branches per package."""
+    if not os.path.exists(JACOCO_EXEC):
+        print("no Java coverage was recorded", flush=True)
+        return
+    html, csv_path = os.path.join(COVERAGE, "java"), os.path.join(COVERAGE, "java.csv")
+    result = subprocess.run([os.path.join(jdk, "java" + EXE), "-jar", cli, "report", JACOCO_EXEC,
+                             "--classfiles", classes, "--sourcefiles", os.path.join(MOD, "src"),
+                             "--html", html, "--csv", csv_path, "--name", "MoveByText"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        print(result.stdout + result.stderr + "the Java coverage report failed", flush=True)
+        return
+    with open(csv_path, encoding="utf-8") as f:
+        summary = jacoco_summary(f.read())
+    print("\nJava coverage (src/), lines and branches:")
+    for package in sorted(summary, key=lambda p: (p == "total", p)):
+        lines, all_lines, branches, all_branches = summary[package]
+        print("  %-40s %5d/%-5d %4s   %4d/%-4d %4s" % (package, lines, all_lines, percent(lines, all_lines),
+                                                     branches, all_branches, percent(branches, all_branches)))
+    print("  report: %s" % shown(os.path.join(html, "index.html")), flush=True)
+
+
+def python_coverage_report():
+    """Merges the Python runs' data, writes coverage.py's HTML report and prints the total."""
+    env = dict(os.environ, COVERAGE_FILE=PYTHON_DATA)
+    coverage = [sys.executable, "-m", "coverage"]
+    if subprocess.run(coverage + ["combine", "-q"], cwd=MOD, env=env).returncode != 0:
+        print("no Python coverage was recorded", flush=True)
+        return
+    html = os.path.join(COVERAGE, "python")
+    subprocess.run(coverage + ["html", "-q", "-d", html], cwd=MOD, env=env)
+    report = subprocess.run(coverage + ["report", "--skip-empty"], cwd=MOD, env=env, capture_output=True, text=True)
+    with open(os.path.join(COVERAGE, "python.txt"), "w", encoding="utf-8") as f:
+        f.write(report.stdout)
+    lines = [line for line in report.stdout.splitlines() if line.startswith(("Name", "TOTAL"))]
+    print("\nPython coverage (nlp/; Miss = statements not run, BrPart = branches taken only one way):")
+    for line in lines or ["no total in coverage.py's report"]:
+        print("  " + line)
+    print("  per file: %s, report: %s" % (shown(os.path.join(COVERAGE, "python.txt")),
+                                          shown(os.path.join(html, "index.html"))), flush=True)
 
 
 if __name__ == "__main__":
