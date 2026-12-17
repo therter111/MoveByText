@@ -10,14 +10,13 @@ import java.util.List;
 /**
  * Reads the player's text with a local NLU server instead of a language model: the server picks the intent and
  * marks the faction, size, places and so on, and CommandBuilder turns that into the same command tags the LLM
- * providers write. Both servers answer POST /model/parse in Rasa's format:
- * - RasaClient talks to a Rasa server (nlp/rasa folder of the mod);
- * - SpacyClient talks to the spaCy server in the nlp/spacy folder, which copies Rasa's format.
+ * providers write. The server answers POST /model/parse in Rasa's format; RasaClient talks to a Rasa server
+ * (nlp/rasa folder of the mod).
  *
  * Works the same way as the other providers (see AbstractBackend), and nothing here touches Starsector objects.
  * There is no conversation history; every message is read on its own.
  *
- * Settings: an object named after the server ("rasa" or "spacy") in data/config/llmdata.json, every field optional:
+ * Settings: an object named after the server (e.g. "rasa") in data/config/llmdata.json, every field optional:
  *   url             where the server's start-server.bat listens
  *   token           only if the server was started with --auth-token
  *   minConfidence   intents the server is less sure about than this count as "not a request", default 0.5
@@ -32,9 +31,9 @@ public abstract class NluServerClient extends AbstractBackend {
     /** At most this many sentences are read; the rest of a very long message is ignored. */
     protected static final int MAX_SENTENCES = 20;
 
-    /** The settings block in llmdata.json, and the folder in nlp/ with the server's scripts: "rasa" or "spacy". */
+    /** The settings block in llmdata.json, and the folder in nlp/ with the server's scripts, e.g. "rasa". */
     private final String folder;
-    /** "Rasa" or "spaCy", for messages. */
+    /** E.g. "Rasa", for messages. */
     private final String serverName;
     private final String modelName;
 
@@ -104,16 +103,6 @@ public abstract class NluServerClient extends AbstractBackend {
         }
     }
 
-    /** The pieces of the message sent to the server one by one: its sentences by default. */
-    protected List<String> pieces(String text) {
-        return sentences(text);
-    }
-
-    /** Fixes to one sentence's parse before CommandBuilder reads it; none by default. SpacyClient has some. */
-    protected JSONObject adjust(JSONObject parse) throws Exception {
-        return parse;
-    }
-
     /** Extra text for an HTTP error code, e.g. what to do about a 401; empty when there is nothing to add. */
     protected String httpHint(int code) {
         return "";
@@ -147,12 +136,12 @@ public abstract class NluServerClient extends AbstractBackend {
     protected final String request(String userText) throws Exception {
         log().info("Sending text to " + serverName + " at " + url + "...");
         List<JSONObject> parses = new ArrayList<>();
-        for (String sentence : pieces(userText)) {
+        for (String sentence : sentences(userText)) {
             JSONObject body = new JSONObject();
             body.put("text", sentence);
             JSONObject parse = new JSONObject(server.send("POST", "/model/parse", body.toString(), readTimeoutMs()));
             log().info(serverName + " read: " + describe(parse));
-            parses.add(adjust(parse));
+            parses.add(parse);
         }
         return commands.toTags(parses);
     }

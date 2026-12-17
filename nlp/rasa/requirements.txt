@@ -1,5 +1,5 @@
 # Exact package versions of a working Rasa setup (Python 3.10.11, Windows 11, October 2026).
-# Install into a fresh Python 3.10 environment, see README.md:
+# Install into a fresh Python 3.10 environment:
 #   pip install -r requirements.txt
 # Rasa itself is rasa==3.6.21. To refresh this file after changing the environment:
 #   pip freeze --all > requirements.txt   (then remove the pip line and put these comments

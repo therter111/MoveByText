@@ -2,7 +2,7 @@ package KirizsKeve.MoveByText.nlp;
 
 /**
  * What the game needs from whatever reads the player's text: send it, get command tags back. Provider picks the
- * implementation from the settings file. Gemini and KoboldCpp are language models, Rasa and spaCy are not; every
+ * implementation from the settings file. Gemini and Qwen are language models, Rasa is not; every
  * provider just turns text into command tags.
  */
 public interface Backend {
@@ -38,7 +38,7 @@ public interface Backend {
     String modelName();
 
     /**
-     * The model the server says it has loaded, e.g. "koboldcpp/Qwen3.5-9B-Q6_K", so test runs with different models
+     * The model the server says it has loaded, e.g. "Qwen3.5-9B-Q6_K", so test runs with different models
      * can be told apart. Blocking, for tests and tools. Backends that can't ask give modelName().
      */
     default String loadedModel() throws Exception {

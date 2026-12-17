@@ -3,7 +3,6 @@ package KirizsKeve.MoveByText.nlp;
 import KirizsKeve.MoveByText.LlmPromptTest;
 import KirizsKeve.MoveByText.TestSuite;
 import KirizsKeve.MoveByText.nlp.rasa.RasaClient;
-import KirizsKeve.MoveByText.nlp.spacy.SpacyClient;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.json.JSONArray;
@@ -33,7 +32,6 @@ import static KirizsKeve.MoveByText.Check.*;
 /**
  * Offline tests for RasaClient: settings, the /model/parse request, turning the answer into tags, errors, /status
  * and the background thread. A fake Rasa server runs on localhost, so Rasa doesn't need to be installed.
- * The "spacy:" cases check SpacyClient, which shares all of this (NluServerClient) and talks to the same format.
  * CommandBuilderTest covers the entity rules in detail.
  *
  * Run main() from IntelliJ (working directory = the mod folder). Pass a word to run only matching tests.
@@ -122,7 +120,7 @@ public class RasaClientTest {
             g.reply(401, "{\"message\":\"User is not authenticated.\"}");
             has(fails(() -> llm.askNow("hi"), "401").getMessage(), "rasa.token", "401 message");
             g.reply(409, "{\"message\":\"No model loaded\"}");
-            has(fails(() -> llm.askNow("hi"), "409").getMessage(), "nlp/rasa/train.bat", "409 message");
+            has(fails(() -> llm.askNow("hi"), "409").getMessage(), "nlp/rasa/models", "409 message");
             g.reply(500, "{}");
             same("Rasa returned HTTP 500: {}", fails(() -> llm.askNow("hi"), "500").getMessage(), "500 message");
         });
@@ -223,179 +221,11 @@ public class RasaClientTest {
             same("rasa/?", client(g, g.endpoint(), null).loadedModel(), "no model_file");
         });
 
-        // spaCy: the same client with its own settings block, address and names
-
-        test("spacy: provider \"spacy\" -> SpacyClient, and the example file's spacy block works", g -> {
-            check(Provider.backendFor(new JSONObject().put("provider", " spaCy ")) instanceof SpacyClient, "provider spaCy");
-            JSONObject example = LlmPromptTest.readConfig(Paths.get("data/config/llmdata.json.example"));
-            check(example.has("spacy"), "the example file should have a spacy block");
-            Backend llm = Provider.backendFor(example.put("provider", "spacy"));
-            check(llm instanceof SpacyClient && llm.isConfigured(), "the example's spacy block should give a ready SpacyClient");
-        });
-
-        test("spacy: defaults are localhost:5007, 30 s, \"spaCy NLU\"", g -> {
-            SpacyClient llm = new SpacyClient(new JSONObject());
-            check(llm.isConfigured(), "a client without settings should still be ready");
-            same("http://127.0.0.1:5007", llm.url(), "url");
-            same(30000, llm.readTimeoutMs(), "read timeout");
-            same("spaCy NLU", llm.modelName(), "modelName()");
-        });
-
-        test("spacy: reads the spacy block, not the rasa one", g -> {
-            JSONObject cfg = new JSONObject()
-                    .put("rasa", new JSONObject().put("url", closedEndpoint()).put("minConfidence", 0.99))
-                    .put("spacy", new JSONObject().put("url", g.endpoint() + "/model/parse"));
-            g.reply(200, parse("spawn_fleet", 0.9, ent("size", "small"), ent("faction", "pirate")));
-            same("<SPAWN:pirates:40>", new SpacyClient(cfg).askNow("spawn a small pirate fleet"), "reply");
-            same("/model/parse", g.only().uri.getPath(), "path");
-        });
-
-        test("spacy: errors name spaCy and nlp/spacy/start-server.bat", g -> {
-            Throwable e = fails(() -> spacyClient(closedEndpoint()).askNow("hi"), "closed port");
-            check(e instanceof ConnectException, "expected ConnectException, got " + e);
-            has(e.getMessage(), "nlp/spacy/start-server.bat", "message");
-            has(e.getMessage(), "Can't connect to spaCy", "message");
-            g.reply(500, "{}");
-            same("spaCy returned HTTP 500: {}", fails(() -> spacyClient(g.endpoint()).askNow("hi"), "500").getMessage(),
-                    "500 message");
-        });
-
-        test("spacy: loadedModel names the model folder", g -> {
-            g.reply(200, "{\"model_file\":\"models/nlu-20261103-120000\"}");
-            same("spacy/nlu-20261103-120000", spacyClient(g.endpoint()).loadedModel(), "model");
-            same("/status", g.only().uri.getPath(), "path");
-        });
-
-        test("spacy rule: a sentence read as cancel without cancel words doesn't wipe the request", g -> {
-            g.reply(200, said("Spawn a pirate fleet.", "spawn_fleet", 0.99, ent("faction", "pirate")));
-            g.reply(200, said("I beat a small one yesterday.", "cancel", 0.7));
-            same("<SPAWN:pirates:100>", spacyClient(g.endpoint()).askNow("Spawn a pirate fleet. I beat a small one yesterday."),
-                    "story read as cancel");
-            g.reply(200, said("Spawn a pirate fleet.", "spawn_fleet", 0.99, ent("faction", "pirate")));
-            g.reply(200, said("Never mind.", "cancel", 0.95));
-            same("<NONE>", spacyClient(g.endpoint()).askNow("Spawn a pirate fleet. Never mind."), "real cancel");
-        });
-
-        test("spacy rule: Rasa has no rules, the same answers still cancel there", g -> {
+        test("cancel: a later sentence read as cancel wipes the request", g -> {
             g.reply(200, said("Spawn a pirate fleet.", "spawn_fleet", 0.99, ent("faction", "pirate")));
             g.reply(200, said("I beat a small one yesterday.", "cancel", 0.7));
             same("<NONE>", client(g, g.endpoint(), null).askNow("Spawn a pirate fleet. I beat a small one yesterday."),
                     "RasaClient");
-        });
-
-        test("spacy rule: a faction missed in a short command is looked up, not in long sentences", g -> {
-            g.reply(200, said("a gigantic tri-tachyon fleet", "spawn_fleet", 0.99, ent("size", "gigantic")));
-            same("<SPAWN:tritachyon:300>", spacyClient(g.endpoint()).askNow("a gigantic tri-tachyon fleet"), "short");
-            String longer = "please spawn a gigantic fleet of tri-tachyon ships for me right now";
-            g.reply(200, said(longer, "spawn_fleet", 0.99, ent("size", "gigantic")));
-            same("<NONE>", spacyClient(g.endpoint()).askNow(longer), "12 words");
-        });
-
-        test("spacy rule: ordinary words marked as a faction are dropped, made-up names are kept", g -> {
-            g.reply(200, said("a nearby faction should help Jangala", "request_help", 0.99,
-                    ent("faction", "faction"), ent("target", "Jangala")));
-            same("<HELP:nearby:100:Jangala>", spacyClient(g.endpoint()).askNow("a nearby faction should help Jangala"),
-                    "\"faction\" dropped");
-            g.reply(200, said("spawn a Klingon fleet", "spawn_fleet", 0.99, ent("faction", "Klingon")));
-            same("<NONE>", spacyClient(g.endpoint()).askNow("spawn a Klingon fleet"), "Klingon");
-            g.reply(200, said("spawn a klingon fleet", "spawn_fleet", 0.99, ent("faction", "klingon")));
-            same("<NONE>", spacyClient(g.endpoint()).askNow("spawn a klingon fleet"), "klingon, lowercase");
-        });
-
-        test("spacy rule split: \"spawn X and send Y\" goes to the server as two pieces", g -> {
-            g.reply(200, said("spawn a small pirate patrol", "spawn_fleet", 0.99, ent("size", "small"), ent("faction", "pirate")));
-            g.reply(200, said("send a convoy to Askonia", "trade_convoy", 0.99, ent("destination", "Askonia")));
-            same("<SPAWN:pirates:40><TRADE:independent:100:Askonia>",
-                    spacyClient(g.endpoint()).askNow("spawn a small pirate patrol and send a convoy to Askonia"), "reply");
-            same("spawn a small pirate patrol", new JSONObject(g.request(0).body).getString("text"), "first piece");
-            same("send a convoy to Askonia", new JSONObject(g.request(1).body).getString("text"), "second piece");
-        });
-
-        test("spacy rule places: ordinary words marked as places are dropped, known places kept", g -> {
-            g.reply(200, plain(said("Context: help Jangala", "request_help", 0.99, ent("target", "Context"),
-                    ent("target", "Jangala")), "Context", "Jangala"));
-            same("<HELP:nearby:100:Jangala>", spacyClient(g.endpoint()).askNow("Context: help Jangala"), "reply");
-        });
-
-        test("spacy rule roles: the place's role follows a single intent", g -> {
-            g.reply(200, said("backup for Chicomoztoc", "request_help", 0.99, ent("destination", "Chicomoztoc")));
-            same("<HELP:nearby:100:Chicomoztoc>", spacyClient(g.endpoint()).askNow("backup for Chicomoztoc"), "help");
-            g.reply(200, said("send pirates to Asharu", "spawn_fleet", 0.99, ent("faction", "pirates"), ent("target", "Asharu")));
-            same("<SPAWN:pirates:100>", spacyClient(g.endpoint()).askNow("send pirates to Asharu"), "spawn");
-            g.reply(200, said("freighters for Jangala", "trade_convoy", 0.99, ent("target", "Jangala")));
-            same("<TRADE:independent:100:Jangala>", spacyClient(g.endpoint()).askNow("freighters for Jangala"), "trade");
-        });
-
-        test("spacy rule size: a size missed in a short command is looked up", g -> {
-            g.reply(200, said("a gigantic tri-tachyon fleet", "spawn_fleet", 0.99, ent("faction", "tri-tachyon")));
-            same("<SPAWN:tritachyon:300>", spacyClient(g.endpoint()).askNow("a gigantic tri-tachyon fleet"), "reply");
-        });
-
-        test("spacy rule count: a count above 10 is a size", g -> {
-            g.reply(200, said("SPAWN PIRATES 200", "spawn_fleet", 0.99, ent("faction", "PIRATES"), ent("count", "200")));
-            same("<SPAWN:pirates:200>", spacyClient(g.endpoint()).askNow("SPAWN PIRATES 200"), "reply");
-        });
-
-        test("spacy rules: spacy.rules picks them; \"none\" reads the model's answer as it is", g -> {
-            same(new java.util.LinkedHashSet<>(SpacyClient.ALL_RULES), SpacyClient.readRules("all"), "all");
-            same(new java.util.LinkedHashSet<>(SpacyClient.DEFAULT_RULES), SpacyClient.readRules(null), "default");
-            same(new java.util.LinkedHashSet<>(java.util.Arrays.asList("cancel", "size")),
-                    SpacyClient.readRules(new JSONArray().put("Cancel").put("size").put("nonsense")), "list");
-            same(java.util.Collections.singleton("count"), SpacyClient.readRules(" count "), "text");
-            JSONObject cfg = new JSONObject().put("spacy", new JSONObject().put("url", g.endpoint()).put("rules", "none"));
-            g.reply(200, said("a gigantic tri-tachyon fleet", "spawn_fleet", 0.99, ent("size", "gigantic")));
-            same("<NONE>", new SpacyClient(cfg).askNow("a gigantic tri-tachyon fleet"), "no faction lookup");
-        });
-
-        test("spacy rules: a comma-separated text; blank, unknown-only and other values give the default", g -> {
-            java.util.Set<String> defaults = new java.util.LinkedHashSet<>(SpacyClient.DEFAULT_RULES);
-            same(new java.util.LinkedHashSet<>(java.util.Arrays.asList("cancel", "size")), SpacyClient.readRules("cancel, size"),
-                    "comma-separated");
-            same(defaults, SpacyClient.readRules(5), "a number");
-            same(defaults, SpacyClient.readRules(""), "empty text");
-            same(defaults, SpacyClient.readRules("  "), "blank text");
-            same(defaults, SpacyClient.readRules(new JSONArray().put("nonsense")), "only unknown names");
-            same(defaults, SpacyClient.readRules(new JSONArray()), "an empty list");
-            same(java.util.Collections.emptySet(), SpacyClient.readRules(" None "), "\"none\" is the only way to none");
-        });
-
-        test("spacy rule cancel: no cancel words and no ranking to fall back on -> not a request", g -> {
-            g.reply(200, said("Spawn a pirate fleet.", "spawn_fleet", 0.99, ent("faction", "pirate")));
-            g.reply(200, parse("cancel", 0.9)); // text "t", no intent_ranking
-            same("<SPAWN:pirates:100>", spacyClient(g.endpoint()).askNow("Spawn a pirate fleet. I beat one yesterday."),
-                    "reply");
-        });
-
-        test("spacy rule split: \", then spawn\" and \"and then send\" split too; \"pirates and hegemony\" doesn't", g -> {
-            spacyClient(g.endpoint()).askNow("spawn a pirate fleet, then spawn a hegemony fleet");
-            same("spawn a pirate fleet", new JSONObject(g.request(0).body).getString("text"), "first piece");
-            same("spawn a hegemony fleet", new JSONObject(g.request(1).body).getString("text"), "second piece");
-            spacyClient(g.endpoint()).askNow("spawn pirates and then send a convoy to Askonia");
-            same("spawn pirates", new JSONObject(g.request(2).body).getString("text"), "before \"and then\"");
-            same("send a convoy to Askonia", new JSONObject(g.request(3).body).getString("text"), "after \"and then\"");
-            spacyClient(g.endpoint()).askNow("spawn pirates and hegemony");
-            same("spawn pirates and hegemony", new JSONObject(g.request(4).body).getString("text"), "no verb after \"and\"");
-            same(5, g.received.size(), "requests");
-        });
-
-        test("spacy rule faction: the lookup runs in sentences of up to 8 words, not 9", g -> {
-            String eight = "please spawn a gigantic tri-tachyon fleet for me";
-            g.reply(200, said(eight, "spawn_fleet", 0.99, ent("size", "gigantic")));
-            same("<SPAWN:tritachyon:300>", spacyClient(g.endpoint()).askNow(eight), "8 words");
-            String nine = eight + " now";
-            g.reply(200, said(nine, "spawn_fleet", 0.99, ent("size", "gigantic")));
-            same("<NONE>", spacyClient(g.endpoint()).askNow(nine), "9 words");
-        });
-
-        test("spacy: the answer arrives on its own daemon worker thread", g -> {
-            g.reply(200, parse("request_help", 0.9, ent("target", "Jangala")));
-            Calls calls = new Calls();
-            spacyClient(g.endpoint()).ask("Jangala needs help", calls);
-            Calls.Call call = calls.next();
-            check(call.ok, "expected onResponse, got " + call.text);
-            same("<HELP:nearby:100:Jangala>", call.text, "reply");
-            same("KirizsKeve-SpacyClient", call.thread.getName(), "thread name");
-            check(call.thread.isDaemon(), "worker must be a daemon thread");
         });
     }
 
@@ -529,10 +359,6 @@ public class RasaClientTest {
         JSONObject r = new JSONObject().put("url", url);
         if (token != null) r.put("token", token);
         return new RasaClient(new JSONObject().put("rasa", r));
-    }
-
-    private static SpacyClient spacyClient(String url) throws Exception {
-        return new SpacyClient(new JSONObject().put("spacy", new JSONObject().put("url", url)));
     }
 
     private static String[] ent(String... fields) {

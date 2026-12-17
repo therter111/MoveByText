@@ -16,7 +16,7 @@ import java.util.Arrays;
  */
 public abstract class HttpEndpoint {
 
-    /** Without a trailing slash, e.g. "http://gaming-pc:5001". */
+    /** Without a trailing slash, e.g. "http://localhost:5001". */
     private final String baseUrl;
     private final int connectTimeoutMs;
 
@@ -33,7 +33,7 @@ public abstract class HttpEndpoint {
     static final int MAX_ERROR_BODY = 600;
 
     /**
-     * A server address as the player may write it, without what doesn't belong: "gaming-pc:5001" gets "http://",
+     * A server address as the player may write it, without what doesn't belong: "localhost:5001" gets "http://",
      * trailing slashes go, and so does the first of the given path suffixes it ends with (e.g. "/api/v1/generate",
      * for an address copied with the path after it). null stays null.
      */

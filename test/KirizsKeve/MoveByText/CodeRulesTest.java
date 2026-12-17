@@ -25,7 +25,7 @@ import static KirizsKeve.MoveByText.Check.*;
 /**
  * Rules about the code itself, checked in the compiled classes (jdeps through SandboxCheck, javap through Bytecode):
  * - nlp/ never touches the game: no campaign, UI, combat... API, none of the mod's game-side classes, and of Global
- *   only getLogger (and getSettings in Settings). The README promises it, and that code runs on the backends'
+ *   only getLogger (and getSettings in Settings), because that code runs on the backends'
  *   worker thread, where Starsector objects must not be touched.
  * - What runs on the worker thread outside nlp/ (the Backend.Callback implementations, and everything they call in
  *   the mod) calls nothing of the game either.
@@ -172,7 +172,7 @@ public class CodeRulesTest {
                     }
                 }
             }
-            check(scripts >= 8, "only " + scripts + " scripts found in the .bat files");
+            check(scripts >= 1, "only " + scripts + " scripts found in the .bat files");
             check(missing.isEmpty(), String.join("\n", missing));
         });
     }

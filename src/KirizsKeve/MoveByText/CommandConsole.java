@@ -242,7 +242,7 @@ public final class CommandConsole {
         if (old != null && old != next) old.close();
     }
 
-    /** Who answers, for the panel: "gemini-3.1-flash-lite", "KoboldCpp", "Rasa NLU"... */
+    /** Who answers, for the panel: "gemini-3.1-flash-lite", "Qwen", "Rasa NLU"... */
     public String modelName() {
         return backend.modelName();
     }

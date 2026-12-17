@@ -20,8 +20,8 @@ on the PATH. The classpath is the Starsector jars (starsector-core) and Rolflect
 Everything is compiled into out/build/, which is wiped first, so classes of deleted sources never reach the jar.
 Exits with 1 when compiling, the sandbox check or a test fails.
 
-The Python tests are test/python/ (unittest) and nlp/spacy/test_distance.py; some Java tests run Python too, with
-this same interpreter (-Dmovebytext.python). nlp/rasa/test_handwritten.py uses find_jdk(), classpath() and javac()
+The Python tests are test/python/ (unittest); some Java tests run Python too, with
+this same interpreter (-Dmovebytext.python). nlp/rasa/cross_validate.py uses find_jdk(), classpath() and javac()
 from here.
 """
 
@@ -48,9 +48,8 @@ COVERAGE = os.path.join(MOD, "out", "coverage")
 JACOCO_EXEC = os.path.join(COVERAGE, "jacoco.exec")
 PYTHON_DATA = os.path.join(COVERAGE, "python.coverage")
 DEFAULT_JACOCO_HOME = os.path.join(os.path.expanduser("~"), ".tools", "jacoco")
-# The Python code measured is the nlp/ folder's tools; its two test scripts are left out
+# The Python code measured is the nlp/ folder's tools
 PYTHON_SOURCE = os.path.join(MOD, "nlp")
-PYTHON_OMIT = ["*test_distance.py", "*test_rules.py"]
 
 
 def find_jdk():
@@ -167,8 +166,7 @@ def sandbox_check(jdk, target):
 def python_checks(coverage=False):
     """The checks written in Python that need nothing but the standard library; the number that failed.
 
-    test/python/ holds unittest tests of the training tools and a syntax check of every .py file;
-    nlp/spacy/test_distance.py checks rules.py's distance() against the table Java is tested against too.
+    test/python/ holds unittest tests of the training tools and a syntax check of every .py file.
     With coverage, each run records which lines of nlp/ it ran, for python_coverage_report().
     """
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")  # no __pycache__ folders in the mod
@@ -184,11 +182,9 @@ def python_commands(coverage=False):
     """The commands python_checks() runs: plain, or each under coverage.py with its own data file."""
     python = [sys.executable]
     if coverage:
-        python += ["-m", "coverage", "run", "--parallel-mode", "--branch", "--source", PYTHON_SOURCE,
-                   "--omit", ",".join(PYTHON_OMIT)]
+        python += ["-m", "coverage", "run", "--parallel-mode", "--branch", "--source", PYTHON_SOURCE]
     tests = os.path.join(MOD, "test", "python")
-    return [python + [os.path.join(MOD, "nlp", "spacy", "test_distance.py")],
-            python + ["-m", "unittest", "discover", "-s", tests, "-t", tests]]
+    return [python + ["-m", "unittest", "discover", "-s", tests, "-t", tests]]
 
 
 def find_coverage_tools():

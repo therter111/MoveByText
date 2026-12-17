@@ -27,7 +27,7 @@ import java.net.HttpURLConnection;
  *
  * apiKey, model and the optional ones may sit in a "gemini" object, like the other providers'
  * settings, or at the top of the file, where older settings files have them. The "gemini" object
- * wins. systemPrompt is always at the top: it is shared with KoboldCpp.
+ * wins. systemPrompt is always at the top: it is shared with the Qwen server.
  */
 public class GeminiClient extends ChatBackend {
 
@@ -61,11 +61,7 @@ public class GeminiClient extends ChatBackend {
         super(own(cfg, "timeoutSeconds").timeoutMs("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS), "model");
         Settings settings = new Settings(cfg);
 
-        String key = own(cfg, "apiKey").text("apiKey");
-        if (key != null && key.startsWith(KEY_PLACEHOLDER_PREFIX)) {
-            key = null; // still the template placeholder
-        }
-        this.apiKey = key;
+        this.apiKey = key(cfg);
         this.model = own(cfg, "model").text("model");
         this.systemPrompt = settings.text("systemPrompt");
         this.maxOutputTokens = own(cfg, "maxOutputTokens").integer("maxOutputTokens", 0);
@@ -90,6 +86,17 @@ public class GeminiClient extends ChatBackend {
         };
 
         logReady(", model = " + model);
+    }
+
+    /** The API key in these settings, or null when there is none or it is still the template placeholder. */
+    private static String key(JSONObject cfg) {
+        String key = own(cfg, "apiKey").text("apiKey");
+        return key == null || key.startsWith(KEY_PLACEHOLDER_PREFIX) ? null : key;
+    }
+
+    /** Whether these settings hold a real Gemini API key; Provider uses it to keep old Gemini-only files on Gemini. */
+    public static boolean hasKey(JSONObject cfg) {
+        return key(cfg) != null;
     }
 
     /** Where a Gemini setting is read from: the "gemini" object when it has the key, else the top of the file. */

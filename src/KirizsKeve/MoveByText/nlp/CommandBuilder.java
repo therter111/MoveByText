@@ -19,8 +19,7 @@ import java.util.Set;
 /**
  * Turns what an NLU server found in a message (an intent plus labelled pieces of text, in Rasa's /model/parse
  * format) into fleet commands, and those into the same tags the LLMs write, e.g. <SPAWN:pirates:40>, so the game
- * code and the tests work the same for every provider. Rasa and the spaCy server answer in that format, so this
- * serves both.
+ * code and the tests work the same for every provider. Rasa answers in that format.
  *
  * The server only says what is there: "pirate" is the faction, "small" is the size, "Jangala" is the destination.
  * The rules live here: which faction id a name means (FactionNames), what size a word or a bit of math gives
@@ -43,7 +42,7 @@ public final class CommandBuilder {
     /** More copies of one fleet than this is almost certainly a misread number. */
     public static final int MAX_COUNT = 10;
 
-    /** The entity types read here; the training data labels exactly these (ConsistencyTest checks it). */
+    /** The entity types read here; nlp/rasa/cases.py labels the training examples with them. */
     static final List<String> ENTITY_TYPES = Arrays.asList(
             "faction", "size", "points", "destination", "origin", "target", "multiplier", "offset", "reference", "count");
 

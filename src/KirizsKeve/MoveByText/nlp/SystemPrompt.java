@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The language models' system prompt (Gemini, KoboldCpp). It lives in its own file, data/config/systemPrompt.txt,
+ * The language models' system prompt (Gemini, Qwen). It lives in its own file, data/config/systemPrompt.txt,
  * so it can be read and diffed as text. A "systemPrompt" in llmdata.json still wins, for trying out a variant.
  *
  * The prompt is a template with one placeholder line, {MOD_FACTIONS}. In a game with factions from other mods it

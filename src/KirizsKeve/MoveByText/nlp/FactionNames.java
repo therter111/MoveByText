@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Faction names, nicknames, leaders, units and home worlds -> one of the 11 vanilla faction ids. The same names are in
- * the training templates (nlp/rasa/generate_nlu.py); add new ones in both places. Factions from other mods come from
+ * Faction names, nicknames, leaders, units and home worlds -> one of the 11 vanilla faction ids.
+ * nlp/rasa/cases.py reads them from here. Factions from other mods come from
  * the running game (GameNames) and are only tried when no vanilla name matches.
  */
 public final class FactionNames {
@@ -100,7 +100,7 @@ public final class FactionNames {
 
     /**
      * Edits from a to b: a letter added, dropped or changed, or two neighbours swapped ("hegemnoy" is one edit
-     * from "hegemony"). The same as distance() in nlp/spacy/rules.py.
+     * from "hegemony").
      */
     static int distance(String a, String b) {
         int[] before = new int[b.length() + 1]; // the row two letters of a back, for the swap

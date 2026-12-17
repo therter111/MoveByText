@@ -9,8 +9,8 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Runs Python for the offline tests that check the Java side against the Python tools (the training data generator,
- * check_overlap.py, test_handwritten.py...). The interpreter is the one build.py runs with (it passes
+ * Runs Python for the offline tests that check the Java side against the Python tools (cases.py and
+ * cross_validate.py in nlp/rasa). The interpreter is the one build.py runs with (it passes
  * -Dmovebytext.python), else "python" on the PATH. The scripts only use the standard library, so any Python 3 works.
  * The working directory is the test's, i.e. the mod folder.
  */

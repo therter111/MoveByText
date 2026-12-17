@@ -1,20 +1,18 @@
 package KirizsKeve.MoveByText.nlp;
 
 import KirizsKeve.MoveByText.nlp.gemini.GeminiClient;
-import KirizsKeve.MoveByText.nlp.koboldcpp.KoboldCppClient;
+import KirizsKeve.MoveByText.nlp.qwen.QwenClient;
 import KirizsKeve.MoveByText.nlp.rasa.RasaClient;
-import KirizsKeve.MoveByText.nlp.spacy.SpacyClient;
 import com.fs.starfarer.api.Global;
 import org.json.JSONObject;
 
 /**
  * The backends the player can pick with "provider" in data/config/llmdata.json:
  * - "gemini": GeminiClient sends the text to Google's Gemini API.
- * - "koboldcpp": KoboldCppClient sends it to a KoboldCpp server, e.g. Qwen running on another PC reached over Tailscale.
+ * - "qwen": QwenClient sends it to a locally run Qwen server.
  * - "rasa": RasaClient reads it with a Rasa NLU server instead: intent classification and entity extraction, no LLM.
- * - "spacy": SpacyClient does the same with a spaCy NLU server, trained on the same examples but with pretrained
- *   word vectors.
- * Without a provider, Gemini is used, so older settings files keep working.
+ * Rasa is the default: it runs on this PC and needs no key. A file without "provider" gets Rasa, unless it holds a
+ * real Gemini API key: those are older settings files, from before there was a choice, and they keep Gemini.
  */
 public enum Provider {
 
@@ -24,22 +22,16 @@ public enum Provider {
             return new GeminiClient(cfg);
         }
     },
-    KOBOLDCPP("koboldcpp") {
+    QWEN("qwen") {
         @Override
         public Backend create(JSONObject cfg) {
-            return new KoboldCppClient(cfg);
+            return new QwenClient(cfg);
         }
     },
     RASA("rasa") {
         @Override
         public Backend create(JSONObject cfg) {
             return new RasaClient(cfg);
-        }
-    },
-    SPACY("spacy") {
-        @Override
-        public Backend create(JSONObject cfg) {
-            return new SpacyClient(cfg);
         }
     };
 
@@ -49,7 +41,7 @@ public enum Provider {
         this.id = id;
     }
 
-    /** The name in the settings file, e.g. "koboldcpp". */
+    /** The name in the settings file, e.g. "qwen". */
     public String id() {
         return id;
     }
@@ -57,15 +49,22 @@ public enum Provider {
     /** This provider's backend for the given settings. Takes them directly, so tests can run outside the game. */
     public abstract Backend create(JSONObject cfg);
 
-    /** The provider the settings pick; Gemini when none is set, and with a warning when the name is unknown. */
+    /** The provider used when the settings name none (and hold no Gemini key) or name an unknown one. */
+    public static final Provider DEFAULT = RASA;
+
+    /**
+     * The provider the settings pick. Without a "provider": Gemini if the file holds a real Gemini API key (an older
+     * settings file), else Rasa. An unknown name gives Rasa, with a warning.
+     */
     public static Provider of(JSONObject cfg) {
-        String name = cfg.optString("provider", GEMINI.id).trim().toLowerCase();
+        if (!cfg.has("provider")) return GeminiClient.hasKey(cfg) ? GEMINI : DEFAULT;
+        String name = cfg.optString("provider", DEFAULT.id).trim().toLowerCase();
         for (Provider p : values()) {
             if (p.id.equals(name)) return p;
         }
-        Global.getLogger(Provider.class).warn("Unknown provider \"" + name + "\" in "
-                + Settings.FILE + ", using Gemini. Use \"koboldcpp\", \"rasa\", \"spacy\" or \"gemini\".");
-        return GEMINI;
+        Global.getLogger(Provider.class).warn("Unknown provider \"" + name + "\" in " + Settings.FILE + ", using "
+                + DEFAULT.id + ". Use \"rasa\", \"qwen\" or \"gemini\".");
+        return DEFAULT;
     }
 
     /** The backend the settings pick. */

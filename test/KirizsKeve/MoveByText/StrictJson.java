@@ -6,7 +6,7 @@ import java.util.Set;
 /**
  * Checks that text is strict JSON, as Python's json module reads it. Starsector's reader and org.json are lenient
  * (trailing commas, single quotes, unquoted words), so a settings file the game reads can still break a Python
- * script, e.g. nlp/rasa/test_handwritten.py, which reads llmdata.json.example with json.loads. A key twice in the
+ * script, e.g. nlp/rasa/cross_validate.py, which reads llmdata.json.example with json.loads. A key twice in the
  * same object counts as a mistake too: Python keeps the last one without a word.
  */
 final class StrictJson {

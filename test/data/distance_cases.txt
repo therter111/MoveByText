@@ -1,6 +1,4 @@
-# Cases for the typo distance, which exists twice: FactionNames.distance (Java) and distance() in
-# nlp/spacy/rules.py (Python). Both must give the same answers, so both are tested against this one table:
-# ConsistencyTest for Java, nlp/spacy/test_distance.py for Python (build.py runs both).
+# Cases for the typo distance, FactionNames.distance (Java), which ConsistencyTest checks against this table.
 #
 # One case per line: word, word, edits. "-" stands for the empty word. An edit is a letter added, dropped or
 # changed, or two neighbouring letters swapped; a swapped pair can't be edited again (optimal string alignment).

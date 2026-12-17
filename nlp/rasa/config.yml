@@ -1,5 +1,5 @@
-# Rasa NLU pipeline for MoveByText. No LLM and no pretrained language model: every feature is learned from
-# rasa/data/nlu.yml, which generate_nlu.py writes from templates. Trained with "rasa train nlu" (see train.bat).
+# Rasa NLU pipeline for MoveByText. No LLM and no pretrained language model: every feature is learned from the
+# hand-written cases of LlmPromptTest (see cases.py). cross_validate.py trains with it.
 recipe: default.v1
 language: en
 assistant_id: movebytext-nlu
@@ -23,9 +23,9 @@ pipeline:
     min_ngram: 2
     max_ngram: 5
   # One model for both jobs: which intent, and which words are the faction, size, places and so on
-  # 40 epochs: the template data is learned by then, and each epoch takes ~20 s on a CPU
+  # 100 epochs: there are only about 1800 sentences to learn from, so an epoch is short
   - name: DIETClassifier
-    epochs: 40
+    epochs: 100
     constrain_similarities: true
     random_seed: 42
   # Not sure enough about any intent -> nlu_fallback, which the mod treats as "not a request"

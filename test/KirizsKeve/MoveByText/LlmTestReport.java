@@ -48,7 +48,7 @@ final class LlmTestReport {
     private boolean writeFailed;
 
     /**
-     * @param provider        put in the file name so each provider's runs are easy to tell apart (e.g. "koboldcpp"),
+     * @param provider        put in the file name so each provider's runs are easy to tell apart (e.g. "qwen"),
      *                        or null for the plain name Gemini runs have always used
      * @param groupOfEachCase the group of every case that will run, in order
      * @param filter          the word the cases were picked by, or null when all of them run

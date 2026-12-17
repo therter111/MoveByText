@@ -11,7 +11,7 @@ import KirizsKeve.MoveByText.nlp.ConsistencyTest;
 import KirizsKeve.MoveByText.nlp.RasaClientTest;
 import KirizsKeve.MoveByText.nlp.SettingsTest;
 import KirizsKeve.MoveByText.nlp.gemini.GeminiClientTest;
-import KirizsKeve.MoveByText.nlp.koboldcpp.KoboldCppClientTest;
+import KirizsKeve.MoveByText.nlp.qwen.QwenClientTest;
 
 import java.util.Arrays;
 import java.util.List;
@@ -19,7 +19,8 @@ import java.util.List;
 /**
  * Every offline suite in one run: no game (FakeGame stands in where one is needed), no network, no API key. python build.py runs this after compiling; from
  * IntelliJ, run main() with the mod folder as the working directory. Pass a word to run only the tests whose name
- * contains it. Exits with 1 on any failure. LlmPromptTest is not in here: it sends real requests.
+ * contains it. Exits with 1 on any failure. LlmPromptTest and ResponseTimeTest are not in here:
+ * they send real requests.
  */
 public final class AllOfflineTests {
 
@@ -45,9 +46,10 @@ public final class AllOfflineTests {
                 FleetSpawnerTest.SUITE,
                 ConsistencyTest.SUITE,
                 ProjectFilesTest.SUITE,
+                ResponseTimeReportTest.SUITE,
                 CodeRulesTest.SUITE,
                 GeminiClientTest.SUITE,
-                KoboldCppClientTest.SUITE,
+                QwenClientTest.SUITE,
                 RasaClientTest.SUITE);
     }
 

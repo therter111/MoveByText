@@ -1,10 +1,11 @@
-package KirizsKeve.MoveByText.nlp.koboldcpp;
+package KirizsKeve.MoveByText.nlp.qwen;
 
 import KirizsKeve.MoveByText.LlmPromptTest;
 import KirizsKeve.MoveByText.TestSuite;
 import KirizsKeve.MoveByText.nlp.Backend;
 import KirizsKeve.MoveByText.nlp.Provider;
 import KirizsKeve.MoveByText.nlp.gemini.GeminiClient;
+import KirizsKeve.MoveByText.nlp.rasa.RasaClient;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.json.JSONArray;
@@ -39,16 +40,16 @@ import java.util.regex.Pattern;
 import static KirizsKeve.MoveByText.Check.*;
 
 /**
- * Offline tests for KoboldCppClient and for Provider picking a backend: the settings, the ChatML prompt
+ * Offline tests for QwenClient and for Provider picking a backend: the settings, the ChatML prompt
  * sent to /api/v1/generate, how replies and errors are read, ask() and the conversation history.
  *
- * A fake KoboldCpp server runs on localhost, so neither the other PC nor a model is needed. To check how well
- * the real model follows the system prompt, set "provider": "koboldcpp" in llmdata.json and run LlmPromptTest.
+ * A fake Qwen server runs on localhost, so no model is needed. To check how well
+ * the real model follows the system prompt, set "provider": "qwen" in llmdata.json and run LlmPromptTest.
  *
  * Run main() from IntelliJ (working directory = the mod folder). Pass a word as the first argument to run
  * only the tests whose name contains it, e.g. "history". Exits with code 1 if any test fails.
  */
-public class KoboldCppClientTest {
+public class QwenClientTest {
 
     private static final String PROMPT = "You are a test prompt.";
     private static final String CONFIG_FILE = "data/config/llmdata.json";
@@ -63,9 +64,9 @@ public class KoboldCppClientTest {
 
     private static final long WAIT_MS = 10000;
 
-    public static final TestSuite<FakeKobold> SUITE = new TestSuite<>("KoboldCppClientTest", FakeKobold::new, FakeKobold::stop);
+    public static final TestSuite<FakeQwen> SUITE = new TestSuite<>("QwenClientTest", FakeQwen::new, FakeQwen::stop);
 
-    private static void test(String name, TestSuite.Test<FakeKobold> body) {
+    private static void test(String name, TestSuite.Test<FakeQwen> body) {
         SUITE.add(name, body);
     }
 
@@ -74,42 +75,63 @@ public class KoboldCppClientTest {
     // ------------------------------------------------------------------------------------------
 
     static {
-        test("provider: \"koboldcpp\" -> KoboldCppClient, any case and spacing", g -> {
-            for (String p : new String[]{"koboldcpp", "KoboldCpp", " KOBOLDCPP "}) {
+        test("provider: \"qwen\" -> QwenClient, any case and spacing", g -> {
+            for (String p : new String[]{"qwen", "Qwen", " QWEN "}) {
                 JSONObject cfg = config(g.endpoint(), PROMPT).put("provider", p);
-                check(Provider.backendFor(cfg) instanceof KoboldCppClient, "provider " + show(p) + " should give a KoboldCppClient");
+                check(Provider.backendFor(cfg) instanceof QwenClient, "provider " + show(p) + " should give a QwenClient");
             }
         });
 
-        test("provider: missing, \"gemini\" or unknown -> GeminiClient (Gemini)", g -> {
-            JSONObject noProvider = config(g.endpoint(), PROMPT);
-            noProvider.remove("provider");
-            check(Provider.backendFor(noProvider) instanceof GeminiClient, "no provider should keep Gemini, like old settings files");
-            for (String p : new String[]{"gemini", "GEMINI", "ollama", "kobold", ""}) {
+        test("provider: \"gemini\" -> GeminiClient, any case", g -> {
+            for (String p : new String[]{"gemini", "GEMINI", " Gemini "}) {
                 JSONObject cfg = config(g.endpoint(), PROMPT).put("provider", p);
                 check(Provider.backendFor(cfg) instanceof GeminiClient, "provider " + show(p) + " should give a GeminiClient");
             }
         });
 
-        test("provider: the shipped llmdata.json.example picks a complete KoboldCpp setup", g -> {
+        test("provider: missing or unknown -> Rasa, the default", g -> {
+            same(Provider.RASA, Provider.DEFAULT, "default provider");
+            JSONObject noProvider = config(g.endpoint(), PROMPT);
+            noProvider.remove("provider");
+            check(Provider.backendFor(noProvider) instanceof RasaClient, "no provider and no Gemini key should give Rasa");
+            for (String key : new String[]{"", "PASTE_YOUR_KEY_HERE"}) {
+                same(Provider.RASA, Provider.of(new JSONObject().put("apiKey", key)), "no provider, apiKey " + show(key));
+            }
+            for (String p : new String[]{"ollama", "qwen3", ""}) {
+                JSONObject cfg = config(g.endpoint(), PROMPT).put("provider", p);
+                check(Provider.backendFor(cfg) instanceof RasaClient, "provider " + show(p) + " should give a RasaClient");
+            }
+        });
+
+        test("provider: missing, with a real Gemini key -> Gemini, like old settings files", g -> {
+            same(Provider.GEMINI, Provider.of(new JSONObject().put("apiKey", "AIza-test")), "top-level apiKey");
+            same(Provider.GEMINI, Provider.of(new JSONObject().put("gemini", new JSONObject().put("apiKey", "AIza-test"))),
+                    "apiKey in a gemini block");
+            same(Provider.RASA, Provider.of(new JSONObject().put("provider", "rasa").put("apiKey", "AIza-test")),
+                    "a named provider wins over the key");
+        });
+
+        test("provider: the shipped llmdata.json.example picks Rasa, and has a complete Qwen setup", g -> {
             JSONObject example = LlmPromptTest.readConfig(Paths.get(EXAMPLE_CONFIG));
-            Backend llm = Provider.backendFor(example);
-            check(llm instanceof KoboldCppClient, "the example should pick KoboldCpp, got " + llm.getClass().getSimpleName());
-            check(llm.isConfigured(), "the example's koboldcpp block should have every required setting");
+            same(Provider.RASA, Provider.of(example), "the example's provider");
+
+            Backend llm = Provider.backendFor(example.put("provider", "qwen"));
+            check(llm instanceof QwenClient, "provider qwen should give QwenClient, got " + llm.getClass().getSimpleName());
+            check(llm.isConfigured(), "the example's qwen block should have every required setting");
 
             // Its empty password must not turn into an empty "Bearer" header
-            example.getJSONObject("koboldcpp").put("url", g.endpoint());
-            new KoboldCppClient(example).askNow("hi");
+            example.getJSONObject("qwen").put("url", g.endpoint());
+            new QwenClient(example).askNow("hi");
             same(null, g.only().authorization, "Authorization header with the example's empty password");
         });
 
-        test("provider: KoboldCpp gets the same system prompt as Gemini, word for word", g -> {
-            // Both read the top-level "systemPrompt"; KoboldCpp only wraps it in a ChatML system turn
+        test("provider: Qwen gets the same system prompt as Gemini, word for word", g -> {
+            // Both read the top-level "systemPrompt"; Qwen only wraps it in a ChatML system turn
             JSONObject example = LlmPromptTest.readConfig(Paths.get(EXAMPLE_CONFIG));
             String prompt = example.getString("systemPrompt").trim();
             check(prompt.length() > 1000, "test setup: the example's system prompt looks too short to be the real one");
-            example.getJSONObject("koboldcpp").put("url", g.endpoint());
-            new KoboldCppClient(example).askNow("hi");
+            example.getJSONObject("qwen").put("url", g.endpoint());
+            new QwenClient(example).askNow("hi");
             same("<|im_start|>system\n" + prompt + "<|im_end|>\n", g.only().json().getString("memory"), "memory");
         });
     }
@@ -121,26 +143,26 @@ public class KoboldCppClientTest {
     static {
         test("config: url and prompt present -> configured", g -> {
             check(client(g).isConfigured(), "a client with url and prompt should be configured");
-            same("KoboldCpp", client(g).modelName(), "modelName()");
+            same("Qwen", client(g).modelName(), "modelName()");
         });
 
-        test("config: no koboldcpp block -> url reported missing, nothing sent", g -> {
-            KoboldCppClient llm = new KoboldCppClient(new JSONObject().put("systemPrompt", PROMPT));
-            check(!llm.isConfigured(), "a client without the koboldcpp block must not be configured");
+        test("config: no qwen block -> url reported missing, nothing sent", g -> {
+            QwenClient llm = new QwenClient(new JSONObject().put("systemPrompt", PROMPT));
+            check(!llm.isConfigured(), "a client without the qwen block must not be configured");
             Throwable e = fails(() -> llm.askNow("hi"), "askNow without settings");
             same(IllegalStateException.class, e.getClass(), "exception type");
-            same("LLM not configured. Missing in " + CONFIG_FILE + ": koboldcpp.url", e.getMessage(), "message");
+            same("LLM not configured. Missing in " + CONFIG_FILE + ": qwen.url", e.getMessage(), "message");
             same(0, g.count(), "requests that reached the server");
         });
 
         test("config: each missing or blank setting is named", g -> {
             String[][] cases = {
-                    {null, PROMPT, "koboldcpp.url"},
+                    {null, PROMPT, "qwen.url"},
                     {g.endpoint(), null, "systemPrompt"},
-                    {"  ", "\n\t", "koboldcpp.url systemPrompt"},
+                    {"  ", "\n\t", "qwen.url systemPrompt"},
             };
             for (String[] c : cases) {
-                KoboldCppClient llm = new KoboldCppClient(config(c[0], c[1]));
+                QwenClient llm = new QwenClient(config(c[0], c[1]));
                 check(!llm.isConfigured(), "missing '" + c[2] + "' must leave the client unconfigured");
                 same("LLM not configured. Missing in " + CONFIG_FILE + ": " + c[2],
                         fails(() -> llm.askNow("hi"), "askNow with '" + c[2] + "' missing").getMessage(), "message");
@@ -153,7 +175,7 @@ public class KoboldCppClientTest {
             String[] urls = {e.substring("http://".length()), e + "/", e + "//", e + "/api", e + "/api/", e + "/api/v1",
                     e + "/api/v1/generate", e + "/v1", "  " + e + " "};
             for (int i = 0; i < urls.length; i++) {
-                new KoboldCppClient(config(urls[i], PROMPT)).askNow("hi");
+                new QwenClient(config(urls[i], PROMPT)).askNow("hi");
                 same("/api/v1/generate", g.request(i).uri.getPath(), "path for url " + show(urls[i]));
             }
         });
@@ -173,11 +195,11 @@ public class KoboldCppClientTest {
             same(120000, client(g).readTimeoutMs(), "read timeout (timeoutSeconds 120)");
         });
 
-        test("config: every setting is sent as KoboldCpp names it", g -> {
+        test("config: every setting is sent as the Qwen server names it", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("password", " secret ").put("think", true).put("maxOutputTokens", 2048)
+            cfg.getJSONObject("qwen").put("password", " secret ").put("think", true).put("maxOutputTokens", 2048)
                     .put("temperature", 0.2).put("timeoutSeconds", 30);
-            KoboldCppClient llm = new KoboldCppClient(cfg);
+            QwenClient llm = new QwenClient(cfg);
             g.reply(result("x</think><NONE>"));
             llm.askNow("hi");
             Request r = g.only();
@@ -189,10 +211,10 @@ public class KoboldCppClientTest {
             same(30000, llm.readTimeoutMs(), "read timeout");
         });
 
-        test("config: maxOutputTokens 0 and a negative temperature are left to KoboldCpp", g -> {
+        test("config: maxOutputTokens 0 and a negative temperature are left to the Qwen server", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("maxOutputTokens", 0).put("temperature", -1).put("password", "  ");
-            new KoboldCppClient(cfg).askNow("hi");
+            cfg.getJSONObject("qwen").put("maxOutputTokens", 0).put("temperature", -1).put("password", "  ");
+            new QwenClient(cfg).askNow("hi");
             Request r = g.only();
             check(!r.json().has("max_length"), "max_length should be left out, body: " + r.body);
             check(!r.json().has("temperature"), "temperature should be left out, body: " + r.body);
@@ -202,8 +224,8 @@ public class KoboldCppClientTest {
         test("config: timeoutSeconds 0 or negative -> the 120 s default", g -> {
             for (int t : new int[]{0, -5}) {
                 JSONObject cfg = config(g.endpoint(), PROMPT);
-                cfg.getJSONObject("koboldcpp").put("timeoutSeconds", t);
-                same(120000, new KoboldCppClient(cfg).readTimeoutMs(), "read timeout for timeoutSeconds " + t);
+                cfg.getJSONObject("qwen").put("timeoutSeconds", t);
+                same(120000, new QwenClient(cfg).readTimeoutMs(), "read timeout for timeoutSeconds " + t);
             }
         });
     }
@@ -230,8 +252,8 @@ public class KoboldCppClientTest {
 
         test("request: the password only goes in the header", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("password", "hunter2-secret");
-            new KoboldCppClient(cfg).askNow("hi");
+            cfg.getJSONObject("qwen").put("password", "hunter2-secret");
+            new QwenClient(cfg).askNow("hi");
             Request r = g.only();
             check(!r.body.contains("hunter2-secret"), "password leaked into the body: " + r.body);
             check(!r.uri.toString().contains("hunter2-secret"), "password leaked into the URL: " + r.uri);
@@ -240,7 +262,7 @@ public class KoboldCppClientTest {
         test("request: tricky text reaches the server unchanged", g -> {
             String[] inputs = {"", "quote \" backslash \\ slash /", "line1\nline2\r\n\ttab", "<SPAWN:pirates:40> {\"json\": [1]}",
                     "{{[INPUT]}} and {{[OUTPUT]}}", "dollar $1 and \\1", UNICODE};
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             for (int i = 0; i < inputs.length; i++) {
                 llm.askNow(inputs[i]);
                 same(Collections.singletonList("user: " + inputs[i]), turns(g.request(i)), "turns for " + show(inputs[i]));
@@ -254,7 +276,7 @@ public class KoboldCppClientTest {
         });
 
         test("request: askNow keeps no history between calls", g -> {
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             llm.askNow("one");
             llm.askNow("two");
             same(Collections.singletonList("user: two"), turns(g.request(1)), "turns of the second request");
@@ -278,7 +300,7 @@ public class KoboldCppClientTest {
                     {"reasoning without an opening tag <SPAWN:x:1></think><NONE>", "<NONE>"},
                     {"<SPAWN:pirates:40>", "<SPAWN:pirates:40>"},
             };
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             for (String[] c : cases) {
                 g.reply(result(c[0]));
                 same(c[1], llm.askNow("hi"), "reply for text " + show(c[0]));
@@ -287,18 +309,18 @@ public class KoboldCppClientTest {
 
         test("reply: thinking on -> only the text after </think> is the answer", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("think", true);
+            cfg.getJSONObject("qwen").put("think", true);
             g.reply(result("Maybe <SPAWN:pirates:225>? No, they asked for traders.\n</think>\n\n<TRADE:independent:100:Askonia>"));
-            same("<TRADE:independent:100:Askonia>", new KoboldCppClient(cfg).askNow("hi"), "reply");
+            same("<TRADE:independent:100:Askonia>", new QwenClient(cfg).askNow("hi"), "reply");
         });
 
         test("reply: thinking on and cut off before </think> -> error, the half-thought tags are not returned", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("think", true);
+            cfg.getJSONObject("qwen").put("think", true);
             g.reply(result("I could send <SPAWN:pirates:300>", "length"));
-            String message = fails(() -> new KoboldCppClient(cfg).askNow("hi"), "askNow cut off while thinking").getMessage();
+            String message = fails(() -> new QwenClient(cfg).askNow("hi"), "askNow cut off while thinking").getMessage();
             has(message, "empty reply (finish_reason=length)", "message");
-            has(message, "raise koboldcpp.maxOutputTokens", "message");
+            has(message, "raise qwen.maxOutputTokens", "message");
         });
 
         test("reply: thinking off but the model opens <think> and gets cut off -> error", g -> {
@@ -310,7 +332,7 @@ public class KoboldCppClientTest {
         test("reply: empty text -> error naming finish_reason", g -> {
             g.reply(result("  \n", "stop"));
             has(fails(() -> client(g).askNow("hi"), "askNow with empty text").getMessage(),
-                    "KoboldCpp returned an empty reply (finish_reason=stop)", "message");
+                    "The Qwen server returned an empty reply (finish_reason=stop)", "message");
             g.reply("{\"results\":[{\"text\":\"\"}]}"); // older versions send no finish_reason
             has(fails(() -> client(g).askNow("hi"), "askNow without finish_reason").getMessage(), "finish_reason=unknown", "message");
         });
@@ -318,7 +340,7 @@ public class KoboldCppClientTest {
         test("reply: no results -> error with the body", g -> {
             for (String body : new String[]{"{}", "{\"results\":[]}"}) {
                 g.reply(body);
-                same("KoboldCpp returned no results: " + body,
+                same("The Qwen server returned no results: " + body,
                         fails(() -> client(g).askNow("hi"), "askNow on " + body).getMessage(), "message");
             }
         });
@@ -339,43 +361,43 @@ public class KoboldCppClientTest {
     // ------------------------------------------------------------------------------------------
 
     static {
-        test("http: error statuses -> 'KoboldCpp returned HTTP <code>: <body>'", g -> {
+        test("http: error statuses -> 'The Qwen server returned HTTP <code>: <body>'", g -> {
             // LlmPromptTest retries when the message contains "HTTP 500" or "HTTP 503", so the format matters
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             for (int code : new int[]{400, 500, 503}) {
                 String body = "{\"detail\":{\"msg\":\"failure " + code + "\"}}";
                 g.reply(code, body);
-                same("KoboldCpp returned HTTP " + code + ": " + body,
+                same("The Qwen server returned HTTP " + code + ": " + body,
                         fails(() -> llm.askNow("hi"), "askNow on HTTP " + code).getMessage(), "message for HTTP " + code);
             }
         });
 
-        test("http: 401 -> says to set koboldcpp.password", g -> {
+        test("http: 401 -> says to set qwen.password", g -> {
             g.reply(401, "{\"detail\":{\"error\":\"Unauthorized\"}}");
             String message = fails(() -> client(g).askNow("hi"), "askNow without the password").getMessage();
-            has(message, "KoboldCpp returned HTTP 401", "message");
-            has(message, "koboldcpp.password", "message");
+            has(message, "The Qwen server returned HTTP 401", "message");
+            has(message, "qwen.password", "message");
         });
 
         test("http: nothing listening -> ConnectException with a hint", g -> {
-            KoboldCppClient llm = new KoboldCppClient(config(closedEndpoint(), PROMPT));
+            QwenClient llm = new QwenClient(config(closedEndpoint(), PROMPT));
             Throwable e = fails(() -> llm.askNow("hi"), "askNow to a closed port");
             check(e instanceof ConnectException, "expected a ConnectException, got " + e);
-            has(e.getMessage(), "Can't connect to KoboldCpp at", "message");
+            has(e.getMessage(), "Can't connect to the Qwen server at", "message");
             has(e.getMessage(), "5001", "message");
             check(e.getCause() != null, "the original exception should be kept as the cause");
         });
 
-        test("http: unknown host -> UnknownHostException mentioning Tailscale", g -> {
-            KoboldCppClient llm = new KoboldCppClient(config("http://no-such-pc.invalid:5001", PROMPT));
+        test("http: unknown host -> UnknownHostException mentioning qwen.url", g -> {
+            QwenClient llm = new QwenClient(config("http://no-such-pc.invalid:5001", PROMPT));
             Throwable e = fails(() -> llm.askNow("hi"), "askNow to an unknown host");
             check(e instanceof UnknownHostException, "expected an UnknownHostException, got " + e);
-            has(e.getMessage(), "Tailscale", "message");
+            has(e.getMessage(), "qwen.url", "message");
         });
 
         test("http: server slower than the timeout -> SocketTimeoutException with a hint", g -> {
             g.replyAfter(2000, 200, result("too late"));
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             llm.setReadTimeoutMs(300);
             long start = System.nanoTime();
             Throwable e = fails(() -> llm.askNow("hi"), "askNow to a slow server");
@@ -387,9 +409,9 @@ public class KoboldCppClientTest {
 
         test("loadedModel: GET /api/v1/model returns the loaded file, with the password", g -> {
             JSONObject cfg = config(g.endpoint(), PROMPT);
-            cfg.getJSONObject("koboldcpp").put("password", "secret");
-            g.reply("{\"result\":\"koboldcpp/Qwen3.5-9B-Q6_K\"}");
-            same("koboldcpp/Qwen3.5-9B-Q6_K", new KoboldCppClient(cfg).loadedModel(), "model");
+            cfg.getJSONObject("qwen").put("password", "secret");
+            g.reply("{\"result\":\"Qwen3.5-9B-Q6_K\"}");
+            same("Qwen3.5-9B-Q6_K", new QwenClient(cfg).loadedModel(), "model");
             Request r = g.only();
             same("GET", r.method, "HTTP method");
             same("/api/v1/model", r.uri.getPath(), "path");
@@ -404,7 +426,7 @@ public class KoboldCppClientTest {
     static {
         test("ask: not configured -> onError at once, nothing sent", g -> {
             Calls calls = new Calls();
-            new KoboldCppClient(config(null, PROMPT)).ask("hi", calls);
+            new QwenClient(config(null, PROMPT)).ask("hi", calls);
             Calls.Call call = calls.calls.poll();
             check(call != null && !call.ok, "onError should be called before ask() returns");
             same(Thread.currentThread(), call.thread, "thread of the callback");
@@ -418,13 +440,13 @@ public class KoboldCppClientTest {
             Calls.Call call = calls.next();
             check(call.ok, "expected onResponse, got onError: " + call.text);
             same("<SPAWN:pirates:40>", call.text, "reply");
-            same("KirizsKeve-KoboldCppClient", call.thread.getName(), "callback thread name");
+            same("KirizsKeve-QwenClient", call.thread.getName(), "callback thread name");
             check(call.thread.isDaemon(), "the worker thread must be a daemon so it never keeps the game running");
         });
 
         test("ask: requests run one at a time, in order", g -> {
             for (int i = 1; i <= 4; i++) g.replyAfter(100, 200, result("r" + i));
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             Calls calls = new Calls();
             for (int i = 1; i <= 4; i++) llm.ask("m" + i, calls);
             for (int i = 1; i <= 4; i++) same("r" + i, calls.response(), "reply #" + i);
@@ -435,12 +457,12 @@ public class KoboldCppClientTest {
             g.reply(503, "{\"detail\":{\"msg\":\"Server is busy\"}}");
             Calls calls = new Calls();
             client(g).ask("hi", calls);
-            has(calls.error(), "KoboldCpp returned HTTP 503", "error message");
+            has(calls.error(), "The Qwen server returned HTTP 503", "error message");
         });
 
         test("history: earlier exchanges are sent as ChatML turns, the system prompt stays in memory", g -> {
             g.reply(result("  R1 \n"));
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             exchange(llm, "first");
             exchange(llm, "second");
             JSONObject body = g.request(1).json();
@@ -452,7 +474,7 @@ public class KoboldCppClientTest {
 
         test("history: a failed request is not remembered", g -> {
             g.reply(500, "{}");
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             Calls calls = new Calls();
             llm.ask("lost", calls);
             calls.error();
@@ -461,7 +483,7 @@ public class KoboldCppClientTest {
         });
 
         test("history: past 20 messages the oldest exchange is dropped as a pair", g -> {
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             for (int i = 1; i <= 11; i++) {
                 g.reply(result("r" + i));
                 exchange(llm, "q" + i);
@@ -477,7 +499,7 @@ public class KoboldCppClientTest {
         });
 
         test("history: clearHistory forgets the conversation", g -> {
-            KoboldCppClient llm = client(g);
+            QwenClient llm = client(g);
             exchange(llm, "a");
             llm.clearHistory();
             exchange(llm, "b");
@@ -494,11 +516,11 @@ public class KoboldCppClientTest {
     }
 
     // ------------------------------------------------------------------------------------------
-    // Fake KoboldCpp server
+    // Fake Qwen server
     // ------------------------------------------------------------------------------------------
 
-    /** Stands in for KoboldCpp on localhost: records every request and answers from a queue of replies. */
-    private static class FakeKobold {
+    /** Stands in for the Qwen server on localhost: records every request and answers from a queue of replies. */
+    private static class FakeQwen {
         static final Reply DEFAULT = new Reply(0, 200, "{\"results\":[{\"text\":\"<NONE>\",\"finish_reason\":\"stop\"}]}");
 
         final HttpServer server;
@@ -508,7 +530,7 @@ public class KoboldCppClientTest {
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger maxInFlight = new AtomicInteger();
 
-        FakeKobold() throws IOException {
+        FakeQwen() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(threads);
             server.createContext("/", this::handle);
@@ -671,17 +693,17 @@ public class KoboldCppClientTest {
     // Helpers
     // ------------------------------------------------------------------------------------------
 
-    /** Settings with provider "koboldcpp"; null leaves a value out. */
+    /** Settings with provider "qwen"; null leaves a value out. */
     private static JSONObject config(String url, String prompt) throws Exception {
-        JSONObject kobold = new JSONObject();
-        if (url != null) kobold.put("url", url);
-        JSONObject cfg = new JSONObject().put("provider", "koboldcpp").put("koboldcpp", kobold);
+        JSONObject qwen = new JSONObject();
+        if (url != null) qwen.put("url", url);
+        JSONObject cfg = new JSONObject().put("provider", "qwen").put("qwen", qwen);
         if (prompt != null) cfg.put("systemPrompt", prompt);
         return cfg;
     }
 
-    private static KoboldCppClient client(FakeKobold kobold) throws Exception {
-        return new KoboldCppClient(config(kobold.endpoint(), PROMPT));
+    private static QwenClient client(FakeQwen server) throws Exception {
+        return new QwenClient(config(server.endpoint(), PROMPT));
     }
 
     private static String closedEndpoint() throws IOException {
@@ -702,7 +724,7 @@ public class KoboldCppClientTest {
         return new JSONObject().put("results", new JSONArray().put(r)).toString();
     }
 
-    private static String exchange(KoboldCppClient llm, String text) throws InterruptedException {
+    private static String exchange(QwenClient llm, String text) throws InterruptedException {
         Calls calls = new Calls();
         llm.ask(text, calls);
         return calls.response();

@@ -39,7 +39,7 @@ public abstract class AbstractBackend implements Backend {
         });
     }
 
-    /** Who answers, for the log: "Gemini", "KoboldCpp", "Rasa"... */
+    /** Who answers, for the log: "Gemini", "Qwen", "Rasa"... */
     protected abstract String displayName();
 
     /** One request, on the calling thread. ask() runs it on the worker, askNow() right away. */

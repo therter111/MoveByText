@@ -2,7 +2,9 @@ package KirizsKeve.MoveByText;
 
 import KirizsKeve.MoveByText.command.CommandParser;
 import KirizsKeve.MoveByText.command.FleetCommand;
+import KirizsKeve.MoveByText.nlp.CommandBuilder;
 import KirizsKeve.MoveByText.nlp.FactionNames;
+import KirizsKeve.MoveByText.nlp.NluServerClient;
 import KirizsKeve.MoveByText.nlp.Provider;
 import com.fs.starfarer.api.BaseModPlugin;
 import org.json.JSONArray;
@@ -33,12 +35,12 @@ import static KirizsKeve.MoveByText.Check.*;
  * Offline checks of the mod's own files, the ones that only fail in the game or in another tool when they are wrong:
  * - the compiled code and the jar use no JDK class Starsector refuses to load for mods (SandboxCheck);
  * - mod_info.json names a mod plugin that is in the jar, jars that exist, and dependencies that are installed;
- * - llmdata.json.example is strict JSON (nlp/rasa/test_handwritten.py reads it with Python) and mentions every
+ * - llmdata.json.example is strict JSON (nlp/rasa/cross_validate.py reads it with Python) and mentions every
  *   setting the code reads;
  * - the LlmPromptTest cases are all usable: valid expected replies, real faction ids, no input twice; and the Python
- *   tools read them as Java means them: check_overlap.py finds exactly these inputs, test_handwritten.py and
- *   compare_runs.py read LlmPromptTest's console lines back (these run Python, see Python);
- * - canonical(), which judges every live LlmPromptTest reply, and the provider list in the docs.
+ *   tools read them as Java means them: cases.py finds exactly these cases and labels them so that CommandBuilder
+ *   gives an accepted reply, cross_validate.py reads LlmPromptTest's console lines back (these run Python, see Python);
+ * - canonical(), which judges every live LlmPromptTest reply, and the provider list in the example settings.
  *
  * Run main() from IntelliJ (working directory = the mod folder), or every offline suite with AllOfflineTests.
  */
@@ -159,7 +161,7 @@ public class ProjectFilesTest {
             }
         });
 
-        test("example settings: strict JSON once the # lines are gone, as test_handwritten.py reads it", () -> {
+        test("example settings: strict JSON once the # lines are gone, as cross_validate.py reads it", () -> {
             StringBuilder sb = new StringBuilder();
             for (String line : Files.readAllLines(EXAMPLE, StandardCharsets.UTF_8)) {
                 if (!line.trim().startsWith("#")) sb.append(line).append('\n');
@@ -236,24 +238,46 @@ public class ProjectFilesTest {
         // The Python tools against the Java side
         // ------------------------------------------------------------------------------------------
 
-        test("check_overlap.py: finds exactly the inputs of LlmPromptTest's cases in the Java sources", () -> {
-            JSONArray found = (JSONArray) Python.json(String.join("\n",
-                    "import json, sys",
-                    "sys.path.insert(0, 'nlp/rasa')",
-                    "import check_overlap",
-                    "print(json.dumps(check_overlap.test_messages()))"));
-            List<String> python = new ArrayList<>();
-            for (int i = 0; i < found.length(); i++) python.add(found.getString(i));
-            List<String> java = new ArrayList<>();
-            for (LlmPromptTest.Case c : LlmPromptTest.cases()) java.add(c.input);
-            List<String> missing = new ArrayList<>(java), extra = new ArrayList<>(python);
-            for (String s : python) missing.remove(s);
-            for (String s : java) extra.remove(s);
-            check(missing.isEmpty() && extra.isEmpty(), "check_overlap.py reads " + python.size() + " inputs, the cases have "
-                    + java.size() + ".\nnot found by it: " + first(missing) + "\nonly found by it: " + first(extra));
+        test("cases.py: reads the same cases as LlmPromptTest, in the same order", () -> {
+            JSONArray found = labelledCases();
+            List<LlmPromptTest.Case> java = LlmPromptTest.cases();
+            same(java.size(), found.length(), "cases");
+            for (int i = 0; i < java.size(); i++) {
+                JSONObject c = found.getJSONObject(i);
+                same(java.get(i).input, c.getString("input"), "input of case " + i);
+                same(new JSONArray(java.get(i).accepted).toString(), c.getJSONArray("accepted").toString(), "replies of case " + i);
+            }
         });
 
-        test("console: test_handwritten.py and compare_runs.py read LlmPromptTest's lines back", () -> {
+        test("cases.py: its sentences are the ones the mod sends to Rasa", () -> {
+            JSONArray found = labelledCases();
+            for (int i = 0; i < found.length(); i++) {
+                JSONObject c = found.getJSONObject(i);
+                same(new JSONArray(NluSentences.of(c.getString("input"))).toString(), c.getJSONArray("sentences").toString(),
+                        "sentences of case " + i);
+            }
+        });
+
+        test("cases.py: CommandBuilder turns most of its labels into an accepted reply", () -> {
+            JSONArray found = labelledCases();
+            int right = 0;
+            StringBuilder wrong = new StringBuilder();
+            for (int i = 0; i < found.length(); i++) {
+                JSONObject c = found.getJSONObject(i);
+                List<JSONObject> parses = new ArrayList<>();
+                for (int p = 0; p < c.getJSONArray("parses").length(); p++) parses.add(c.getJSONArray("parses").getJSONObject(p));
+                String got = LlmPromptTest.canonical(new CommandBuilder(0.5).toTags(parses));
+                boolean ok = false;
+                for (String accepted : LlmPromptTest.cases().get(i).accepted) ok |= got.equals(LlmPromptTest.canonical(accepted));
+                if (ok) right++;
+                else wrong.append("\n").append(i).append(" gives ").append(got);
+            }
+            // The rest are other languages, size math and lore names that no label can express. Fewer than this: a change
+            // broke the labels, or new cases use words cases.py doesn't know ("python nlp/rasa/cases.py" shows them all)
+            check(right >= found.length() * 85 / 100, "only " + right + " of " + found.length() + " are right:" + wrong);
+        });
+
+        test("console: cross_validate.py reads LlmPromptTest's lines back", () -> {
             String console = String.join("\n",
                     LlmPromptTest.reportLine("C:\\mod\\test\\logs\\llm-prompt-test_rasa_2026-11-17.log"),
                     "",
@@ -279,36 +303,18 @@ public class ProjectFilesTest {
             try {
                 Files.write(file, console.getBytes(StandardCharsets.UTF_8));
                 JSONObject read = (JSONObject) Python.json(String.join("\n",
-                        "import importlib.util, json",
-                        // By path: nlp/rasa and nlp/spacy both have a test_handwritten.py
-                        "def load(name, path):",
-                        "    spec = importlib.util.spec_from_file_location(name, path)",
-                        "    module = importlib.util.module_from_spec(spec)",
-                        "    spec.loader.exec_module(module)",
-                        "    return module",
-                        "test_handwritten = load('rasa_test_handwritten', 'nlp/rasa/test_handwritten.py')",
-                        "compare_runs = load('spacy_compare_runs', 'nlp/spacy/compare_runs.py')",
+                        "import json, sys",
+                        "sys.path.insert(0, 'nlp/rasa')",
+                        "import cross_validate",
                         "text = open(" + pyString(file.toString()) + ", encoding='utf-8').read()",
-                        "print(json.dumps({'cases': test_handwritten.parse_console(text),",
-                        "                  'counts': test_handwritten.summary_counts(text),",
-                        "                  'report': test_handwritten.report_path(text),",
-                        "                  'detailed': compare_runs.console_cases(" + pyString(file.toString()) + ")}))"));
+                        "print(json.dumps({'cases': cross_validate.parse_console(text),",
+                        "                  'report': cross_validate.report_path(text)}))"));
                 same("[[\"basic\",\"size words - the same scale\",\"PASS\"],[\"basic\",\"size words - the same scale\",\"FLAKY\"],"
                         + "[\"advanced\",\"advanced - stories\",\"FAIL\"],[\"advanced\",\"advanced - stories\",\"ERROR\"],"
                         + "[\"extensive\",\"extensive - long ones\",\"PASS\"]]", read.getJSONArray("cases").toString(),
-                        "test_handwritten.parse_console: set, group and status of each case, none from the summary");
-                same("[2,5]", read.getJSONArray("counts").toString(), "test_handwritten.summary_counts");
+                        "cross_validate.parse_console: set, group and status of each case, none from the summary");
                 same("C:\\mod\\test\\logs\\llm-prompt-test_rasa_2026-11-17.log", read.getString("report"),
-                        "test_handwritten.report_path");
-                JSONArray detailed = read.getJSONArray("detailed");
-                same(5, detailed.length(), "compare_runs.console_cases: cases");
-                same("[\"size words - the same scale\",\"PASS\",\"spawn a tiny pirate fleet\",\"<SPAWN:pirates:15>\",\"\"]",
-                        detailed.get(0).toString(), "a PASS: group, status, input, reply");
-                same("[\"size words - the same scale\",\"FLAKY\",\"a big \\\"hegemony\\\" fleet\",\"<NONE>\",\"<SPAWN:hegemony:150>\"]",
-                        detailed.get(1).toString(), "a FLAKY: its first reply and what was expected");
-                same("[\"advanced - stories\",\"FAIL\",\"line one\\\\nline two\",\"hi!   (not only command tags)\",\"<SPAWN:pirates:40>  or  <SPAWN:pirates:15>\"]",
-                        detailed.get(2).toString(), "a FAIL of a two-line input");
-                same("[\"advanced - stories\",\"ERROR\",\"a case that timed out\",\"\",\"\"]", detailed.get(3).toString(), "an ERROR");
+                        "cross_validate.report_path");
             } finally {
                 Files.deleteIfExists(file);
             }
@@ -376,12 +382,10 @@ public class ProjectFilesTest {
         // The docs
         // ------------------------------------------------------------------------------------------
 
-        test("providers: each one is in the README's table and in the example settings", () -> {
-            String readme = new String(Files.readAllBytes(Paths.get("README.md")), StandardCharsets.UTF_8);
+        test("providers: each one is in the example settings", () -> {
             String example = new String(Files.readAllBytes(EXAMPLE), StandardCharsets.UTF_8);
             List<String> missing = new ArrayList<>();
             for (Provider p : Provider.values()) {
-                if (!readme.contains("| `" + p.id() + "` |")) missing.add(p.id() + " in README.md");
                 if (!example.contains("\"" + p.id() + "\"")) missing.add(p.id() + " in " + EXAMPLE);
             }
             check(missing.isEmpty(), "missing: " + missing);
@@ -390,6 +394,35 @@ public class ProjectFilesTest {
 
     public static void main(String[] args) {
         SUITE.main(args);
+    }
+
+    /** Opens the mod's sentence splitting, which is protected, to the test of cases.py. */
+    private abstract static class NluSentences extends NluServerClient {
+        private NluSentences() {
+            super(new JSONObject(), "rasa", "Rasa", "Rasa NLU", "http://127.0.0.1:5005");
+        }
+
+        static List<String> of(String text) {
+            return sentences(text);
+        }
+    }
+
+    private static JSONArray labelledCases;
+
+    /** What cases.py makes of each case: input, accepted replies, sentences, and its labels as Rasa would answer them. */
+    private static JSONArray labelledCases() throws Exception {
+        if (labelledCases == null) labelledCases = (JSONArray) Python.json(String.join("\n",
+                "import json, sys",
+                "sys.path.insert(0, 'nlp/rasa')",
+                "import cases",
+                "def parse(e):",
+                "    entities = [{'entity': n, 'value': e.text[a:b], 'start': a, 'end': b, **({'group': g} if g else {})}",
+                "                for a, b, n, g in e.labels]",
+                "    return {'text': e.text, 'intent': {'name': e.intent, 'confidence': 1.0}, 'entities': entities}",
+                "print(json.dumps([{'input': c.input, 'accepted': c.accepted,",
+                "                   'sentences': [c.input[a:b] for a, b in cases.sentence_spans(c.input)],",
+                "                   'parses': [parse(e) for e in cases.examples(c)]} for c in cases.read_cases()]))"));
+        return labelledCases;
     }
 
     /** The first few, for a failure message. */

@@ -14,13 +14,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Live test of the LLM part only: sends player sentences to the model picked by "provider" in llmdata.json
- * (Gemini, KoboldCpp running e.g. a local Qwen, or a Rasa or spaCy NLU server, which ignore the prompt) with the real system prompt from data/config/systemPrompt.txt and checks the command tags that come back. Nothing in the game is touched.
+ * (Gemini, a locally run Qwen, or a Rasa NLU server, which ignores the prompt) with the real system prompt from data/config/systemPrompt.txt and checks the command tags that come back. Nothing in the game is touched.
  *
  * A reply passes when the game would do the same with it as with an expected reply, so it is as lenient as
  * MoveByTextImpl: tags in any order (the fleets are independent of each other), place names in any
@@ -31,9 +33,11 @@ import java.util.regex.Pattern;
  * llmdata.json, and a word to run only the cases whose group or input contains it (e.g. "typos").
  * The harder cases in LlmPromptAdvancedCases are meant to fail some of the time; "advanced" runs only those.
  * The 300 long ones (50-100 words each) in LlmPromptExtensiveCases are harder still; "extensive" runs only those.
+ * "cases=0,17,203" runs only the cases with these numbers, counted from 0 in the order they are added;
+ * nlp/rasa/cross_validate.py tests each model on its held-out cases that way.
  * Uses real API calls, so it needs a working llmdata.json and a network connection. With Gemini it never sends
  * more than MAX_REQUESTS_PER_MINUTE (13) requests a minute, retries included, which makes a full run take 55+
- * minutes (the advanced cases alone 15+, the extensive ones 25+). KoboldCpp has no such limit, so there it runs as
+ * minutes (the advanced cases alone 15+, the extensive ones 25+). Qwen has no such limit, so there it runs as
  * fast as the model answers.
  * Besides the console output, each run writes a readable log file to test/logs/ (see LlmTestReport), which is
  * kept up to date after every case, so stopping a run early still leaves the results so far.
@@ -53,8 +57,8 @@ public class LlmPromptTest {
     private static final long REQUEST_GAP_NANOS =
             (60_000_000_000L + MAX_REQUESTS_PER_MINUTE - 1) / MAX_REQUESTS_PER_MINUTE;
     /** Wait before the first retry of a rate-limited, overloaded or timed-out request; grows with each retry. */
-    private static final long RETRY_DELAY_MS = 30000;
-    private static final int MAX_RETRIES = 3;
+    static final long RETRY_DELAY_MS = 30000;
+    static final int MAX_RETRIES = 3;
     /** Longer than the game's 60 s, so one slow answer doesn't fail a case. */
     private static final int READ_TIMEOUT_MS = 120000;
     /** Where each run's log file goes; *.log is in .gitignore. */
@@ -258,9 +262,13 @@ public class LlmPromptTest {
     public static void main(String[] args) throws Exception {
         String configPath = "data/config/llmdata.json";
         String filter = null;
+        Set<Integer> numbers = null;
         for (String arg : args) {
             if (arg.endsWith(".json")) configPath = arg;
-            else filter = arg.toLowerCase();
+            else if (arg.startsWith("cases=")) {
+                numbers = new HashSet<Integer>();
+                for (String n : arg.substring("cases=".length()).split(",")) numbers.add(Integer.valueOf(n));
+            } else filter = arg.toLowerCase();
         }
 
         // A typo in an expected reply would make its case impossible to pass
@@ -283,7 +291,9 @@ public class LlmPromptTest {
 
         List<Case> cases = new ArrayList<Case>();
         List<String> groupOfEachCase = new ArrayList<String>();
-        for (Case c : CASES) {
+        for (int i = 0; i < CASES.size(); i++) {
+            Case c = CASES.get(i);
+            if (numbers != null && !numbers.contains(i)) continue;
             if (filter == null || c.group.toLowerCase().contains(filter) || c.input.toLowerCase().contains(filter)) {
                 cases.add(c);
                 groupOfEachCase.add(c.group);
@@ -379,7 +389,7 @@ public class LlmPromptTest {
     }
 
     /**
-     * For the log file. KoboldCpp, Rasa and spaCy are asked which model they have loaded, so runs with different
+     * For the log file. Qwen and Rasa are asked which model they have loaded, so runs with different
      * quants or different training runs can be told apart.
      */
     private static String modelLabel(Backend llm) {
@@ -398,11 +408,7 @@ public class LlmPromptTest {
             try {
                 return llm.askNow(input);
             } catch (Exception e) {
-                String msg = String.valueOf(e.getMessage());
-                String reason = e instanceof SocketTimeoutException ? "timed out"
-                        : msg.contains("HTTP 429") ? "rate limited"
-                        : msg.contains("HTTP 500") || msg.contains("HTTP 503") ? "server overloaded"
-                        : null;
+                String reason = retryReason(e);
                 if (reason == null || retry >= MAX_RETRIES) throw e;
 
                 long wait = RETRY_DELAY_MS * (retry + 1);
@@ -412,17 +418,26 @@ public class LlmPromptTest {
         }
     }
 
+    /** Why a failed request is worth sending again, or null when it isn't. ResponseTimeTest uses it too. */
+    static String retryReason(Exception e) {
+        String msg = String.valueOf(e.getMessage());
+        return e instanceof SocketTimeoutException ? "timed out"
+                : msg.contains("HTTP 429") ? "rate limited"
+                : msg.contains("HTTP 500") || msg.contains("HTTP 503") ? "server overloaded"
+                : null;
+    }
+
     /** Requests sent so far, for the log file. */
     static int requestsSent = 0;
     private static long lastRequestAt;
-    /** False for KoboldCpp, Rasa and spaCy, which need no pacing. */
+    /** False for Qwen and Rasa, which need no pacing. */
     static boolean rateLimited = true;
 
     /**
      * Call right before every request. Waits until REQUEST_GAP_NANOS has passed since the previous one started.
      * Uses nanoTime, which a change of the PC's clock can't move, and loops because sleep may wake a bit early.
      */
-    private static void pace() throws InterruptedException {
+    static void pace() throws InterruptedException {
         if (rateLimited && requestsSent > 0) {
             long remaining;
             while ((remaining = lastRequestAt + REQUEST_GAP_NANOS - System.nanoTime()) > 0) {
@@ -437,7 +452,7 @@ public class LlmPromptTest {
      * A settings file as the game reads it: llmdata.json without its '#' comment lines (plain org.json may not accept
      * them), with "systemPrompt" filled in the way Settings.load() does it in the game, for a game without mod
      * factions. The prompt file is systemPrompt.txt next to the settings file, else data/config/systemPrompt.txt in
-     * the working directory (the mod folder), e.g. for the temporary settings files of nlp/rasa/test_handwritten.py.
+     * the working directory (the mod folder), e.g. for the settings files nlp/rasa/cross_validate.py writes.
      */
     public static JSONObject readConfig(Path path) throws Exception {
         StringBuilder sb = new StringBuilder();
@@ -453,8 +468,8 @@ public class LlmPromptTest {
     }
 
     // ------------------------------------------------------------------------------------------
-    // The console lines. nlp/rasa/test_handwritten.py (parse_console, summary_counts, report_path) and
-    // nlp/spacy/compare_runs.py (console_cases) read them back; ProjectFilesTest checks that they still can.
+    // The console lines. nlp/rasa/cross_validate.py (parse_console, report_path) reads them
+    // back; ProjectFilesTest checks that it still can.
     // ------------------------------------------------------------------------------------------
 
     /** "== size words ==": the cases below it are in this group; "== summary ==" starts the summary. */
@@ -489,7 +504,7 @@ public class LlmPromptTest {
         return passed + "/" + total + " passed";
     }
 
-    /** Where the readable log is written; test_handwritten.py moves it next to its other outputs. */
+    /** Where the readable log is written; cross_validate.py moves it next to its other outputs. */
     static String reportLine(String path) {
         return "Writing the results to " + path;
     }

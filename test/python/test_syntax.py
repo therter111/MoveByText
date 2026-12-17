@@ -1,4 +1,4 @@
-"""A syntax check of every Python file in the mod, so a mistake in a script that only runs in the Rasa or spaCy
+"""A syntax check of every Python file in the mod, so a mistake in a script that only runs in the Rasa
 environment shows anyway. It imports none of them, so it runs even where they couldn't. Standard library only;
 build.py runs it:  python -m unittest discover -s test/python
 """
@@ -18,7 +18,7 @@ class EveryScript(unittest.TestCase):
 
     def test_every_python_file_compiles(self):
         files = [f for f in glob.glob(os.path.join(MOD, "**", "*.py"), recursive=True) if not any(s in f for s in SKIP)]
-        self.assertGreater(len(files), 15, "too few .py files found")
+        self.assertGreater(len(files), 5, "too few .py files found")
         for path in files:
             with self.subTest(os.path.relpath(path, MOD)):
                 with open(path, encoding="utf-8") as f:

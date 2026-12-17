@@ -44,8 +44,6 @@ class Coverage(unittest.TestCase):
             self.assertEqual(p[0], m[0], "the same Python")
             self.assertEqual(["-m", "coverage", "run", "--parallel-mode", "--branch"], m[1:6])
             self.assertEqual(build.PYTHON_SOURCE, m[m.index("--source") + 1])
-        omitted = measured[0][measured[0].index("--omit") + 1].split(",")
-        self.assertEqual(build.PYTHON_OMIT, omitted)
         self.assertFalse(any("coverage" in part for part in sum(plain, [])), "no coverage without --coverage")
 
     def test_coverage_output_stays_in_out(self):

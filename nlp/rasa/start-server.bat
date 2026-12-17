@@ -7,11 +7,12 @@ cd /d "%~dp0"
 
 if not defined RASA_VENV set "RASA_VENV=%USERPROFILE%\.venvs\movebytext-rasa"
 if not exist "%RASA_VENV%\Scripts\activate.bat" (
-    echo Can't find the Rasa environment at "%RASA_VENV%". See README.md for the setup steps.
+    echo Can't find the Rasa environment at "%RASA_VENV%". Install Python 3.10 and requirements.txt, or set RASA_VENV.
     exit /b 1
 )
 if not exist "models\*.tar.gz" (
-    echo No trained model yet. Run train.bat first.
+    echo No model in the models folder. Run cross-validate.bat, then copy the model.tar.gz of one of its parts
+    echo ^(results\cv-...\part-01\model^) into models.
     exit /b 1
 )
 call "%RASA_VENV%\Scripts\activate.bat"

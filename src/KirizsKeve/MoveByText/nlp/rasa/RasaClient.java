@@ -7,8 +7,8 @@ import org.json.JSONObject;
 /**
  * Reads the player's text with a Rasa NLU server instead of a language model: Rasa's own classifier (DIET) picks
  * the intent and marks the faction, size, places and so on, and CommandBuilder turns that into the same command
- * tags the LLM providers write. The Rasa project (training data, config, start scripts) is in the nlp/rasa folder of
- * the mod. Everything but the names and hints is shared with SpacyClient, see NluServerClient.
+ * tags the LLM providers write. The Rasa project (cross-validation, config, start script) is in the nlp/rasa folder of
+ * the mod. The HTTP side is in NluServerClient.
  *
  * Settings: a "rasa" object in data/config/llmdata.json, every field optional:
  *   url             default "http://127.0.0.1:5005", where nlp/rasa/start-server.bat listens
@@ -33,7 +33,7 @@ public class RasaClient extends NluServerClient {
     @Override
     protected String httpHint(int code) {
         if (code == 401) return " (the server was started with --auth-token: put the same token in rasa.token)";
-        if (code == 409) return " (no model is loaded: run nlp/rasa/train.bat, then restart the server)";
+        if (code == 409) return " (no model is loaded: put a trained model.tar.gz in nlp/rasa/models)";
         return "";
     }
 }

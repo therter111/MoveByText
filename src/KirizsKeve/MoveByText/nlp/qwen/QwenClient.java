@@ -1,4 +1,4 @@
-package KirizsKeve.MoveByText.nlp.koboldcpp;
+package KirizsKeve.MoveByText.nlp.qwen;
 
 import KirizsKeve.MoveByText.nlp.ChatBackend;
 import KirizsKeve.MoveByText.nlp.ChatHistory;
@@ -12,7 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Sends text to a KoboldCpp server (e.g. Qwen 3.5 9B on another PC, reached over Tailscale) and hands the
+ * Sends text to a locally run Qwen server (e.g. Qwen 3.5 9B) and hands the
  * reply back through a callback. Works the same way as GeminiClient (both are ChatBackends):
  *
  * - Uses only the JDK (HttpURLConnection) and the org.json that ships with Starsector.
@@ -20,24 +20,24 @@ import java.util.regex.Pattern;
  * - IMPORTANT: the Callback is invoked on that BACKGROUND thread. Do not touch Starsector objects from it.
  * - Keeps a short conversation history so follow-up messages have context.
  *
- * It uses KoboldCpp's own /api/v1/generate endpoint and builds the chat prompt here, in ChatML, the format
- * Qwen models use. That way KoboldCpp needs no chat template settings, and thinking can be switched off the
+ * It uses the server's own /api/v1/generate endpoint and builds the chat prompt here, in ChatML, the format
+ * Qwen models use. That way the Qwen server needs no chat template settings, and thinking can be switched off the
  * way Qwen's own template does it: by starting the answer with an empty <think></think> block.
  * A model family that doesn't use ChatML (Llama, Gemma, Mistral...) would need its own format here.
  *
- * The system prompt goes in KoboldCpp's "memory" field, which is never cut: when the chat outgrows the
- * context size KoboldCpp was started with, it drops the oldest messages instead.
+ * The system prompt goes in the server's "memory" field, which is never cut: when the chat outgrows the
+ * context size the Qwen server was started with, it drops the oldest messages instead.
  *
  * Settings come from data/config/llmdata.json: "systemPrompt" at the top (shared with Gemini) and a
- * "koboldcpp" object with these fields:
- *   url             (required) e.g. "http://gaming-pc:5001", the Tailscale name or 100.x.y.z address
- *   password        only if KoboldCpp was started with --password
+ * "qwen" object with these fields:
+ *   url             (required) e.g. "http://localhost:5001"
+ *   password        only if the Qwen server was started with --password
  *   think           false (default) answers right away; true lets the model reason first, which is much slower
  *   maxOutputTokens longest reply, default 512. Stops a confused model from rambling for a minute.
- *   temperature     lower = more consistent answers; KoboldCpp's default (0.7) when not set
+ *   temperature     lower = more consistent answers; the server's default (0.7) when not set
  *   timeoutSeconds  how long to wait for an answer, default 120
  */
-public class KoboldCppClient extends ChatBackend {
+public class QwenClient extends ChatBackend {
 
     private static final int DEFAULT_MAX_OUTPUT_TOKENS = 512;
     private static final int DEFAULT_TIMEOUT_SECONDS = 120;
@@ -53,7 +53,7 @@ public class KoboldCppClient extends ChatBackend {
     /** Stops generation at the end of the answer, before the model writes the next turn itself. */
     private static final String[] STOP_SEQUENCES = {TURN_END, TURN_START};
     /**
-     * ChatML markers in player text would be read as real turn boundaries (KoboldCpp parses special tokens
+     * ChatML markers in player text would be read as real turn boundaries (the server parses special tokens
      * in the prompt), so a sentence could fake a system message. They are removed before sending.
      */
     private static final Pattern CONTROL_TOKEN = Pattern.compile("<\\|(im_start|im_end|endoftext)\\|>");
@@ -61,31 +61,31 @@ public class KoboldCppClient extends ChatBackend {
     private static final Pattern THINK_OPEN = Pattern.compile("<think>", Pattern.CASE_INSENSITIVE);
     private static final Pattern THINK_CLOSE = Pattern.compile("</think>", Pattern.CASE_INSENSITIVE);
 
-    /** Server address without a trailing slash, e.g. "http://gaming-pc:5001". */
+    /** Server address without a trailing slash, e.g. "http://localhost:5001". */
     private final String url;
     /** null = no password. */
     private final String password;
     private final String systemPrompt;
     private final boolean think;
     private final int maxOutputTokens;
-    /** null = not set, so KoboldCpp uses its default. */
+    /** null = not set, so the Qwen server uses its default. */
     private final Double temperature;
-    /** null when koboldcpp.url is missing. */
-    private final HttpEndpoint kobold;
+    /** null when qwen.url is missing. */
+    private final HttpEndpoint server;
 
     /** Create this on the game thread (e.g. in onGameLoad) because it reads the settings file. */
-    public KoboldCppClient() {
+    public QwenClient() {
         this(Settings.load());
     }
 
     /** Takes the settings directly, so tests can run outside the game. */
-    public KoboldCppClient(JSONObject cfg) {
+    public QwenClient(JSONObject cfg) {
         this(new Settings(cfg));
     }
 
-    private KoboldCppClient(Settings root) {
-        super(root.block("koboldcpp").timeoutMs("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS), "assistant");
-        Settings k = root.block("koboldcpp");
+    private QwenClient(Settings root) {
+        super(root.block("qwen").timeoutMs("timeoutSeconds", DEFAULT_TIMEOUT_SECONDS), "assistant");
+        Settings k = root.block("qwen");
 
         this.url = normalizeUrl(k.text("url"));
         this.password = k.text("password");
@@ -96,16 +96,16 @@ public class KoboldCppClient extends ChatBackend {
         double temp = k.number("temperature", Double.NaN);
         this.temperature = (Double.isNaN(temp) || temp < 0) ? null : Double.valueOf(temp);
 
-        require("koboldcpp.url", url);
+        require("qwen.url", url);
         require("systemPrompt", systemPrompt);
 
-        this.kobold = url == null ? null : new KoboldEndpoint();
+        this.server = url == null ? null : new QwenEndpoint();
         logReady(" at " + url + (think ? " (thinking on)" : ""));
     }
 
-    /** KoboldCpp's server: the password as a bearer token, and what to check when it can't be reached. */
-    private final class KoboldEndpoint extends HttpEndpoint {
-        KoboldEndpoint() {
+    /** The Qwen server: the password as a bearer token, and what to check when it can't be reached. */
+    private final class QwenEndpoint extends HttpEndpoint {
+        QwenEndpoint() {
             super(url, CONNECT_TIMEOUT_MS);
         }
 
@@ -118,55 +118,55 @@ public class KoboldCppClient extends ChatBackend {
 
         @Override
         protected String cannotFind() {
-            return "Can't find " + url + ". Is Tailscale connected on this PC, and is the name in koboldcpp.url right?";
+            return "Can't find " + url + ". Is the address in qwen.url right? It is usually http://localhost:5001.";
         }
 
         @Override
         protected String cannotConnect() {
-            return "Can't connect to KoboldCpp at " + url + ". Is the other PC on, KoboldCpp running with the model"
-                    + " loaded, and its port (usually 5001) open in the firewall?";
+            return "Can't connect to the Qwen server at " + url + ". Is it running with the model loaded,"
+                    + " and is the port in qwen.url (usually 5001) right?";
         }
 
         @Override
         protected String timedOut(boolean connecting, int readTimeoutMs) {
             return connecting
-                    ? "Timed out connecting to KoboldCpp at " + url + ". Is the other PC on and Tailscale connected?"
-                    : "KoboldCpp at " + url + " gave no answer within " + readTimeoutMs / 1000
-                    + " s. It may be busy with another request; try again (or raise koboldcpp.timeoutSeconds).";
+                    ? "Timed out connecting to the Qwen server at " + url + ". Is it running with the model loaded?"
+                    : "The Qwen server at " + url + " gave no answer within " + readTimeoutMs / 1000
+                    + " s. It may be busy with another request; try again (or raise qwen.timeoutSeconds).";
         }
 
         @Override
         protected String httpError(int code, String responseText) {
             String hint = (code == 401)
-                    ? " (KoboldCpp was started with --password: put the same password in koboldcpp.password)" : "";
-            return "KoboldCpp returned HTTP " + code + ": " + responseText + hint;
+                    ? " (the Qwen server was started with --password: put the same password in qwen.password)" : "";
+            return "The Qwen server returned HTTP " + code + ": " + responseText + hint;
         }
     }
 
-    /** Accepts "gaming-pc:5001", "http://gaming-pc:5001/" or the address with /api or /api/v1/generate after it. */
+    /** Accepts "localhost:5001", "http://localhost:5001/" or the address with /api or /api/v1/generate after it. */
     static String normalizeUrl(String url) {
         return HttpEndpoint.normalizeUrl(url, "/api/v1/generate", "/api/v1", "/api", "/v1");
     }
 
     @Override
     protected String displayName() {
-        return "KoboldCpp";
+        return "Qwen";
     }
 
-    /** KoboldCpp serves whatever model it was started with; loadedModel() asks the server for its name. */
+    /** The Qwen server serves whatever model it was started with; loadedModel() asks the server for its name. */
     @Override
     public String modelName() {
-        return "KoboldCpp";
+        return "Qwen";
     }
 
     /**
-     * Asks the server which model file it has loaded, e.g. "koboldcpp/Qwen3.5-9B-Q6_K". Blocking, so for
+     * Asks the server which model file it has loaded, e.g. "Qwen3.5-9B-Q6_K". Blocking, so for
      * tests and tools only - never call this from the game thread.
      */
     @Override
     public String loadedModel() throws Exception {
-        if (url == null) throw new IllegalStateException("koboldcpp.url is not set");
-        String response = kobold.send("GET", "/api/v1/model", null, readTimeoutMs());
+        if (url == null) throw new IllegalStateException("qwen.url is not set");
+        String response = server.send("GET", "/api/v1/model", null, readTimeoutMs());
         return new JSONObject(response).optString("result", "?");
     }
 
@@ -194,8 +194,8 @@ public class KoboldCppClient extends ChatBackend {
         body.put("trim_stop", true); // leave the stop sequence out of the reply
         body.put("replace_instruct_placeholders", false); // send player text as written, even "{{[INPUT]}}"
 
-        log().info("Sending HTTP request to KoboldCpp at " + url + "...");
-        return parseReply(kobold.send("POST", "/api/v1/generate", body.toString(), readTimeoutMs()));
+        log().info("Sending HTTP request to the Qwen server at " + url + "...");
+        return parseReply(server.send("POST", "/api/v1/generate", body.toString(), readTimeoutMs()));
     }
 
     private String parseReply(String responseText) throws Exception {
@@ -203,7 +203,7 @@ public class KoboldCppClient extends ChatBackend {
 
         JSONArray results = json.optJSONArray("results");
         if (results == null || results.length() == 0) {
-            throw new RuntimeException("KoboldCpp returned no results: " + responseText);
+            throw new RuntimeException("The Qwen server returned no results: " + responseText);
         }
 
         JSONObject result = results.getJSONObject(0);
@@ -212,9 +212,9 @@ public class KoboldCppClient extends ChatBackend {
         if (text.isEmpty()) {
             String reason = result.optString("finish_reason", "unknown");
             String hint = reason.equals("length")
-                    ? " It ran out of tokens, raise koboldcpp.maxOutputTokens (or set koboldcpp.think to false)."
+                    ? " It ran out of tokens, raise qwen.maxOutputTokens (or set qwen.think to false)."
                     : "";
-            throw new RuntimeException("KoboldCpp returned an empty reply (finish_reason=" + reason + ")." + hint);
+            throw new RuntimeException("The Qwen server returned an empty reply (finish_reason=" + reason + ")." + hint);
         }
         return text;
     }
